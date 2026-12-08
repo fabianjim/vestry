@@ -32,6 +32,15 @@ describe('journal cache consumers', () => {
     expect(html).toContain('Offline')
   })
 
+  it('shows only the newest entries on the Dashboard, with a link to the rest', () => {
+    const many = Array.from({ length: 12 }, (_, i) => ({ ...entry, id: i + 1, body: `Note number ${i + 1}.` }))
+    client.setQueryData(journalQueries.entries().queryKey, many)
+    const html = render(<JournalPanel />)
+    expect(html).toContain('Note number 10.')
+    expect(html).not.toContain('Note number 11.')
+    expect(html).toContain('View all <!-- -->12<!-- --> entries')
+  })
+
   it('uses a cached source quote when its entry is absent from the visible list', () => {
     client.setQueryData(journalQueries.entries().queryKey, [{ ...entry, id: 2, body: 'Reconsidering', entryType: 'REFLECTION', sourceEntryId: 1 }])
     client.setQueryData(journalQueries.entry(1).queryKey, entry)
