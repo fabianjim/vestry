@@ -1,14 +1,15 @@
 import { useEffect, useRef, useState } from 'react'
-import { Navigate, useOutletContext } from 'react-router-dom'
+import { useOutletContext } from 'react-router-dom'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import BehaviorPane from '../components/insights/BehaviorPane'
-import PastReports from '../components/insights/PastReports'
+import InsightStats from '../components/insights/InsightStats'
+import LatestReport from '../components/insights/LatestReport'
 import JournalDetailPanel from '../components/JournalDetailPanel'
 import type { LayoutContext } from '../components/Layout'
 import { useInsights } from '../hooks/useInsights'
 import { insightsApi } from '../services/api'
-import { journalQueries } from '../services/queries'
-import type { InsightsOverview, ReportSummary } from '../types/insights'
+import { insightsQueries, journalQueries } from '../services/queries'
+import type { InsightStats as Stats, InsightsOverview, ReportSummary, StatsHorizon } from '../types/insights'
 import type { JournalEntry } from '../types/journal'
 import { blockedReason, FAILED_TODAY, needHint } from '../utils/insights'
 
@@ -20,12 +21,18 @@ const CARD = 'rounded-lg border border-border bg-surface p-4'
 const DISABLED = 'disabled:bg-disabled-background disabled:text-disabled-foreground disabled:cursor-not-allowed'
 const PRIMARY = `px-3 py-2 bg-primary text-primary-foreground rounded-md hover:bg-primary-hover active:bg-primary-active transition-colors text-sm pointer-coarse:min-h-[40px] ${DISABLED}`
 const SECONDARY = 'px-3 py-2 border border-border text-foreground rounded-md hover:bg-surface-hover transition-colors text-sm pointer-coarse:min-h-[40px]'
-const UNAVAILABLE = 'Insights can’t be reached right now. The rest of Vestry works as usual.'
+const UNAVAILABLE = 'Reports can’t be reached right now. Your numbers below and the rest of Vestry work as usual.'
 
 type ViewProps = {
   overview: InsightsOverview | undefined
+  // hindsight isn't configured: the page shows only the numbers vestry counts
+  aiOff: boolean
   unreachable: boolean
   loading: boolean
+  stats: Stats | undefined
+  statsError: boolean
+  horizon: StatsHorizon
+  onHorizon: (horizon: StatsHorizon) => void
   isDemo: boolean
   // the demo's Generate was played this visit, so it offers the report it opened
   demoGenerated: boolean
@@ -46,13 +53,39 @@ type ViewProps = {
 }
 
 export function InsightsView(props: ViewProps) {
-  const { overview, unreachable, loading, isDemo, pane, generating, generateError, reports } = props
-  if (loading) return <p className="text-sm text-muted">Loading Insights…</p>
+  // the numbers point into the latest report only while the report area shows it
+  const reportsShown = !props.aiOff && !props.loading && !props.unreachable && !!props.overview && !props.overview.unavailable
+  const numbers = (
+    <InsightStats stats={props.stats} error={props.statsError} horizon={props.horizon} onHorizon={props.onHorizon}
+      onOpenEntry={props.onOpenEntry} latest={reportsShown ? props.reports[0] : undefined} onOpenReport={props.onOpen} />
+  )
+  return (
+    <div className="mx-auto max-w-6xl space-y-14">
+      <Reports {...props} />
+      {numbers}
+    </div>
+  )
+}
+
+const Title = () => <h1 className="text-2xl font-90 tracking-tight">Insights</h1>
+
+/** The page's title row, with hindsight's reports under it when they're available. */
+function Reports(props: ViewProps) {
+  const { overview, aiOff, unreachable, loading, isDemo, pane, generating, generateError, reports } = props
+  if (aiOff) return <header><Title /></header>
+  if (loading) {
+    return (
+      <div className="space-y-4">
+        <Title />
+        <p role="status" className="text-sm text-muted">Loading reports…</p>
+      </div>
+    )
+  }
   if (unreachable || !overview || overview.unavailable) {
     return (
-      <div className="space-y-6">
-        <Intro />
-        <p className={`${CARD} text-sm text-muted`}>{UNAVAILABLE}</p>
+      <div className="space-y-4">
+        <Title />
+        <p className="text-sm text-muted">{UNAVAILABLE}</p>
       </div>
     )
   }
@@ -83,15 +116,15 @@ export function InsightsView(props: ViewProps) {
   const needs = lastRun && lastRun.outcome === 'EMPTY' ? lastRun.needs.flatMap(need => needHint(need) ?? []) : []
 
   return (
-    <div className="space-y-10">
-      <header className="flex flex-wrap items-end justify-between gap-x-10 gap-y-5">
-        <div className="min-w-0 max-w-2xl"><Intro /></div>
-        <div className="mr-8 flex flex-wrap items-center gap-3">
-          {reason &&<span className="text-sm text-muted">{reason}</span>}
+    <div className="space-y-6">
+      <header className="flex flex-wrap items-center justify-between gap-x-10 gap-y-4">
+        <Title />
+        <div className="flex flex-wrap items-center gap-3">
+          {reason && <span className="text-sm text-muted">{reason}</span>}
           {action}
         </div>
       </header>
-      <div className="empty:hidden -mt-6 space-y-2">
+      <div className="empty:hidden -mt-4 space-y-2">
         {!building && overview.status === 'FAILED_TODAY' && <p role="status" className="text-sm text-muted">{FAILED_TODAY}</p>}
         {lastRun && lastRun.outcome === 'UNAVAILABLE' && (
           <p role="status" className="text-sm text-muted">The report couldn’t be generated right now. Nothing was lost; please try again later.</p>
@@ -121,62 +154,9 @@ export function InsightsView(props: ViewProps) {
           onIndex={props.onPaneIndex} onClose={props.onClosePane} onOpenEntry={props.onOpenEntry} />
       )}
 
-      <div className="mt-24 grid gap-x-16 gap-y-10 lg:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
-        <PastReports reports={reports} hasOlder={props.hasOlder} loadingOlder={props.loadingOlder} olderError={props.olderError}
-          onShowOlder={props.onShowOlder} onOpen={props.onOpen} />
-        <About />
-      </div>
+      <LatestReport reports={reports} hasOlder={props.hasOlder} loadingOlder={props.loadingOlder} olderError={props.olderError}
+        onShowOlder={props.onShowOlder} onOpen={props.onOpen} />
     </div>
-  )
-}
-
-function Intro() {
-  return (
-    <>
-      <h1 className="text-2xl font-90 tracking-tight">Insights</h1>
-      <p className="text-secondary mt-2 leading-relaxed max-w-prose">
-        A short report on habits in your own decisions: what you did, what you wrote, and how it went compared with the rest of your history.
-      </p>
-    </>
-  )
-}
-
-const ABOUT = [
-  {
-    question: 'What are Insights?',
-    answer: 'Up to five behaviors found in your journal and trades, each set against the rest of your own history. They describe what happened, and are not investment advice.',
-  },
-  {
-    question: 'Where do the numbers come from?',
-    answer: 'They are counted from your transactions, stored prices and journal entries, not written by the AI. The AI writes only the observation and the question, and they never contain numbers.',
-  },
-  {
-    question: 'Why are some results not known yet?',
-    answer: 'A result needs a later price. Gains are counted only among decisions that have one, so a group with none shows its results as not known yet.',
-  },
-  {
-    question: 'How often can I generate a report?',
-    answer: 'At most once a day, and only when a trade, an entry or your feedback has changed since the last one. Past reports stay readable.',
-  },
-]
-
-function About() {
-  return (
-    <section aria-label="About Insights">
-      <h2 className="text-lg font-130 mb-1">About Insights</h2>
-      <div className="divide-y divide-border border-b border-border">
-        {ABOUT.map(({ question, answer }) => (
-          <details key={question} className="group py-3">
-            <summary className="flex cursor-pointer list-none items-center justify-between gap-3 text-sm [&::-webkit-details-marker]:hidden pointer-coarse:min-h-[40px]">
-              {question}
-              <span aria-hidden="true" className="text-muted group-open:hidden">+</span>
-              <span aria-hidden="true" className="hidden text-muted group-open:inline">−</span>
-            </summary>
-            <p className="mt-2 max-w-prose text-sm text-muted leading-relaxed">{answer}</p>
-          </details>
-        ))}
-      </div>
-    </section>
   )
 }
 
@@ -188,6 +168,8 @@ export default function Insights() {
   const [demoLoading, setDemoLoading] = useState(false)
   const [demoGenerated, setDemoGenerated] = useState(false)
   const [selected, setSelected] = useState<JournalEntry | null>(null)
+  const [horizon, setHorizon] = useState<StatsHorizon>('days30')
+  const stats = useQuery(insightsQueries.stats())
   const [older, setOlder] = useState<{ reports: ReportSummary[]; hasOlder: boolean } | null>(null)
   // the newest report when Generate was clicked, so a new one can be told apart
   const latestAtClick = useRef<string | null | undefined>(undefined)
@@ -223,8 +205,6 @@ export default function Insights() {
     return () => clearTimeout(timer)
   }, [demoLoading, data])
 
-  if (availability.data?.available === false) return <Navigate to="/dashboard" replace />
-
   const rememberTrigger = () => {
     if (!pane && document.activeElement instanceof HTMLElement) returnFocus.current = document.activeElement
   }
@@ -256,8 +236,13 @@ export default function Insights() {
     <div className="mt-6 mb-8 px-3 md:pr-8">
       <InsightsView
         overview={data}
+        aiOff={availability.data?.available === false}
         unreachable={availability.isError || overview.isError}
         loading={availability.isPending || (available && overview.isPending)}
+        stats={stats.data}
+        statsError={stats.isError}
+        horizon={horizon}
+        onHorizon={setHorizon}
         isDemo={isDemo}
         demoGenerated={demoGenerated}
         pane={pane}

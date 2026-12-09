@@ -9,6 +9,7 @@ import me.vestry.security.SecurityConfig;
 import me.vestry.service.DemoSessionResolver;
 import me.vestry.service.DemoSessionStore;
 import me.vestry.service.InsightFeedbackService;
+import me.vestry.service.InsightStatsService;
 import me.vestry.service.InsightGate;
 import me.vestry.service.InsightsService;
 import me.vestry.service.InsightsService.ReportResult;
@@ -46,6 +47,7 @@ class InsightsControllerTest {
     @Autowired MockMvc mvc;
     @MockitoBean InsightsService insights;
     @MockitoBean InsightFeedbackService feedback;
+    @MockitoBean InsightStatsService stats;
     @MockitoBean DemoSessionStore demos;
 
     private static final LocalDate DAY = LocalDate.of(2026, 10, 28);
@@ -80,6 +82,23 @@ class InsightsControllerTest {
         mvc.perform(post("/api/insights/generate").contentType(MediaType.APPLICATION_JSON).content("{}"))
                 .andExpect(status().isForbidden());
         verifyNoInteractions(insights);
+    }
+
+    @Test
+    void statsReadTheUsersRowsOrTheVisitorsSession() throws Exception {
+        var empty = new InsightStatsService.HorizonStats(List.of(), List.of(), List.of(), List.of(), List.of());
+        var result = new InsightStatsService.Stats(3, empty, empty);
+        when(stats.stats(any())).thenReturn(result);
+        mvc.perform(get("/api/insights/stats").with(as(user(false))))
+                .andExpect(status().isOk()).andExpect(header().string("Cache-Control", "no-store"))
+                .andExpect(jsonPath("$.priced").value(3));
+
+        var session = new MockHttpSession();
+        var demoSession = demoSession(session);
+        when(stats.statsDemo(same(demoSession))).thenReturn(result);
+        mvc.perform(get("/api/insights/stats").with(as(user(true))).session(session)).andExpect(status().isOk());
+        verify(stats).statsDemo(same(demoSession));
+        verify(stats, times(1)).stats(any());
     }
 
     @Test

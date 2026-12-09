@@ -58,7 +58,7 @@ test.describe('workspace pages', () => {
     // without motion, each check sees the card at rest
     await page.emulateMedia({ reducedMotion: 'reduce' })
     await page.goto('/insights')
-    await page.locator('#past-reports').waitFor()
+    await page.getByRole('heading', { name: 'Your numbers' }).waitFor()
     const generate = page.getByRole('button', { name: 'Generate report' })
     test.skip(!(await generate.isVisible().catch(() => false)), 'Needs a saved demo report from hindsight.')
     await generate.click()

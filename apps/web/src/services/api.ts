@@ -8,7 +8,7 @@ import type { DashboardLayout } from '../utils/dashboardLayout'
 
 import type { DigestState } from '../types/digest'
 import type { ReflectionAidResult } from '../types/reflectionAid'
-import type { BehaviorReport, FeedbackRequest, InsightsOverview, OlderReports } from '../types/insights'
+import type { BehaviorReport, FeedbackRequest, InsightStats, InsightsOverview, OlderReports } from '../types/insights'
 
 const API_BASE = '/api';
 
@@ -179,6 +179,10 @@ export const insightsApi = {
 
   olderReports: (before: string, signal?: AbortSignal): Promise<OlderReports> =>
     apiClient(`/insights/reports?before=${encodeURIComponent(before)}`, { signal }),
+
+  // counted by vestry, so it answers whether or not hindsight is reachable
+  stats: (signal?: AbortSignal): Promise<InsightStats> =>
+    apiClient('/insights/stats', { signal }),
 
   // a demo visitor's reaction stays in their session
   feedback: (body: FeedbackRequest) =>

@@ -47,8 +47,8 @@ public class DemoScheduler {
         }
     }
 
-    // After the reflection aids. Hindsight keeps the first report of each New York day, so a rerun costs nothing.
-    @Scheduled(cron = "0 45 3 * * *", zone = "America/New_York")
+    // After the reflection aids, weekdays only. Hindsight keeps the first report of each New York day, so a rerun costs nothing.
+    @Scheduled(cron = "0 45 3 * * MON-FRI", zone = "America/New_York")
     public void generateInsights() {
         if (!insights.available()) return;
         for (var user : users.findByDemoTrue()) {

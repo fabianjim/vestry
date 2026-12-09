@@ -6,6 +6,7 @@ import me.vestry.model.BehaviorFeedback;
 import me.vestry.model.BehaviorKey;
 import me.vestry.service.DemoSessionResolver;
 import me.vestry.service.InsightFeedbackService;
+import me.vestry.service.InsightStatsService;
 import me.vestry.service.InsightsService;
 import me.vestry.service.InsightsService.OlderReports;
 import me.vestry.service.InsightsService.Overview;
@@ -24,6 +25,7 @@ import java.util.Map;
 public class InsightsController {
     private final InsightsService insights;
     private final InsightFeedbackService feedback;
+    private final InsightStatsService stats;
     private final DemoSessionResolver sessions;
 
     public record FeedbackRequest(String kind, String subject, LocalDate reportDay, BehaviorFeedback.Reaction reaction,
@@ -39,6 +41,15 @@ public class InsightsController {
     public ResponseEntity<Overview> overview() {
         var user = sessions.getCurrentUser();
         var result = sessions.isDemoUser() ? insights.overviewDemo(user) : insights.overview(user);
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(result);
+    }
+
+    /** Counted from the user's own entries, trades and prices; it works without hindsight. A visitor's are their session's. */
+    @GetMapping("/stats")
+    public ResponseEntity<InsightStatsService.Stats> stats(HttpServletRequest request) {
+        var result = sessions.isDemoUser()
+                ? stats.statsDemo(sessions.resolveSession(request))
+                : stats.stats(sessions.getCurrentUser());
         return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(result);
     }
 

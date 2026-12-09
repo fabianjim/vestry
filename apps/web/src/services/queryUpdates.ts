@@ -7,6 +7,7 @@ export function refreshPrices(client: QueryClient) {
     client.invalidateQueries({ queryKey: portfolioQueries.holdings().queryKey }),
     client.invalidateQueries({ queryKey: portfolioQueries.history().queryKey }),
     client.invalidateQueries({ queryKey: portfolioQueries.pnl().queryKey }),
+    client.invalidateQueries({ queryKey: insightsQueries.stats().queryKey }),
   ])
 }
 
@@ -19,8 +20,12 @@ export function refreshAfterTrade(client: QueryClient) {
 }
 
 // Lists, reflections, calendar counts, and tag suggestions all depend on journal mutations.
+// Insight stats are counted from entries and trades, and every trade refreshes the journal too.
 export function refreshJournal(client: QueryClient) {
-  return client.invalidateQueries({ queryKey: journalQueries.all })
+  return Promise.all([
+    client.invalidateQueries({ queryKey: journalQueries.all }),
+    client.invalidateQueries({ queryKey: insightsQueries.stats().queryKey }),
+  ])
 }
 
 // After a generate, the overview says whether it's running, blocked or done.

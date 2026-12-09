@@ -3,21 +3,22 @@ import { renderToString } from 'react-dom/server'
 import { QueryClientProvider } from '@tanstack/react-query'
 import { createQueryClient } from '../services/queryClient'
 import { insightsQueries } from '../services/queries'
-import type { InsightsOverview } from '../types/insights'
+import type { EntryResult, HorizonStats, InsightStats, InsightsOverview, StatsHorizon } from '../types/insights'
 import { demoReport, overview } from '../utils/insights.fixtures'
 import BehaviorCard from '../components/insights/BehaviorCard'
 import type { JournalEntry } from '../types/journal'
 import { InsightsView, type Pane } from './Insights'
 
 const noop = () => {}
-type Options = Partial<{ unreachable: boolean; isDemo: boolean; demoGenerated: boolean; pane: Pane; generating: boolean; generateError: string; hasOlder: boolean }>
+type Options = Partial<{ unreachable: boolean; aiOff: boolean; isDemo: boolean; demoGenerated: boolean; pane: Pane; generating: boolean; generateError: string; hasOlder: boolean; stats: InsightStats; horizon: StatsHorizon }>
 
 const render = (state: InsightsOverview | undefined, options: Options = {}) => {
   const client = createQueryClient()
   client.setQueryData(insightsQueries.behaviorReport(demoReport.day).queryKey, demoReport)
   return renderToString(
     <QueryClientProvider client={client}>
-      <InsightsView overview={state} unreachable={options.unreachable ?? false} loading={false} isDemo={options.isDemo ?? false} demoGenerated={options.demoGenerated ?? false}
+      <InsightsView overview={state} aiOff={options.aiOff ?? false} unreachable={options.unreachable ?? false} loading={false}
+        stats={options.stats} statsError={false} horizon={options.horizon ?? 'sinceEntry'} onHorizon={noop} isDemo={options.isDemo ?? false} demoGenerated={options.demoGenerated ?? false}
         pane={options.pane ?? null} generating={options.generating ?? false} generateError={options.generateError ?? null}
         reports={state?.reports ?? []} hasOlder={options.hasOlder ?? false} loadingOlder={false} olderError={false}
         entries={undefined}
@@ -41,15 +42,25 @@ describe('Insights page states', () => {
     expect(text(render(overview({ blockedReason: 'NOTHING_NEW' })))).toContain('Nothing new since Oct 30')
   })
 
-  it('lists past reports with their behaviors, unknown results included, and skips unknown kinds', () => {
+  it('lists the latest report’s behaviors on the page, unknown results included, and skips unknown kinds', () => {
     const html = text(render(overview(), { hasOlder: true }))
-    expect(html).toContain('Past Reports')
-    expect(html).toContain('Friday, Oct 30, 2026')
-    expect(html).toContain('Buying because the price was moving Momentum chasing +$1,240')
-    expect(html).toContain('Decisions where you wrote about feeling anxious Emotional decisions Results not known yet')
+    expect(html).toContain('Latest report Friday, Oct 30, 2026')
+    expect(html).toContain('Buying because the price was moving Momentum chasing +$1,240 4 of 5 gained')
+    expect(html).toContain('Decisions where you wrote about feeling anxious Emotional decisions Not known yet')
     expect(html).toContain('Your largest buys Position sizing −$420')
     expect(html).not.toContain('news_drift')
-    expect(html).toContain('Show older reports')
+    expect(html).toContain('Earlier reports Show older reports')
+  })
+
+  it('folds earlier reports away, each opening at its first behavior', () => {
+    const older = { day: '2026-10-16', generatedAt: '2026-10-16T15:00:00Z', behaviors: [] }
+    const state = overview()
+    const html = render({ ...state, reports: [...state.reports, older] })
+    expect(html).toContain('<details class="group mt-3">')
+    expect(html).not.toMatch(/<details[^>]*\sopen/)
+    expect(text(html)).toContain('Friday, Oct 16, 2026 0 behaviors')
+    // a single report with nothing older has no earlier list
+    expect(render(overview())).not.toContain('Earlier reports')
   })
 
   it('says a failed day is used, and that nothing was lost', () => {
@@ -68,8 +79,24 @@ describe('Insights page states', () => {
   })
 
   it('keeps the rest of Vestry usable when hindsight or vestry is unreachable', () => {
-    expect(render(overview({ unavailable: true, reports: [] }))).toContain('Insights can’t be reached right now')
-    expect(render(undefined, { unreachable: true })).toContain('Insights can’t be reached right now')
+    expect(render(overview({ unavailable: true, reports: [] }))).toContain('Reports can’t be reached right now')
+    expect(render(undefined, { unreachable: true })).toContain('Reports can’t be reached right now')
+  })
+
+  it('has no About column or intro', () => {
+    const html = render(overview())
+    expect(html).not.toContain('About Insights')
+    expect(html).not.toContain('A short report on habits')
+  })
+
+  it('shows only your numbers when hindsight is off', () => {
+    const html = text(render(undefined, { aiOff: true, stats }))
+    expect(html).toContain('Insights')
+    expect(html).toContain('Your numbers')
+    expect(html).not.toContain('Generate report')
+    expect(html).not.toContain('Latest report')
+    expect(html).not.toContain('In your Oct 30 report')
+    expect(html).not.toContain('can’t be reached')
   })
 
   it('plays Generate in the demo once a report exists, and never calls it before', () => {
@@ -84,6 +111,80 @@ describe('Insights page states', () => {
 
   it('shows a generate error', () => {
     expect(render(overview(), { generateError: 'A new report isn’t available yet' })).toContain('A new report isn’t available yet')
+  })
+})
+
+const row = (entryId: number, overrides: Partial<EntryResult> = {}): EntryResult => ({
+  entryId, entryType: 'BUY', ticker: 'NVDA', timestamp: '2026-10-02T14:00:00Z', excerpt: 'Data centre demand', price: 100,
+  result: 0.3, change: 0.3, high: 0.42, low: -0.05, asOf: new Date().toISOString(), ...overrides,
+})
+const horizonStats = (overrides: Partial<HorizonStats> = {}): HorizonStats => ({
+  best: [row(1)],
+  worst: [row(2, { entryType: 'SELL', ticker: 'AAPL', result: -0.08, change: 0.08, excerpt: 'Taking profit' })],
+  swings: [row(1)],
+  groups: [
+    { kind: 'RUN_UP', count: 5, known: 4, average: 0.062, hitRate: 0.75, baselineKnown: 9, baselineAverage: 0.021 },
+    { kind: 'DIP', count: 2, known: 2, average: 0.1, hitRate: 1, baselineKnown: 11, baselineAverage: 0.03 },
+    { kind: 'QUICK_EXIT', count: 0, known: 0, average: null, hitRate: null, baselineKnown: 3, baselineAverage: 0.02 },
+    { kind: 'NO_REASON', count: 3, known: 3, average: -0.04, hitRate: 0.333, baselineKnown: 8, baselineAverage: 0.05 },
+  ],
+  scorecard: [
+    { kind: 'TYPE', name: 'BUY', color: null, count: 6, average: 0.05, hitRate: 0.5 },
+    { kind: 'TAG', name: 'patient', color: '#888888', count: 2, average: -0.01, hitRate: 0.5 },
+  ],
+  ...overrides,
+})
+const stats: InsightStats = { priced: 7, sinceEntry: horizonStats(), days30: horizonStats({ best: [], worst: [], swings: [] }) }
+
+describe('your numbers', () => {
+  it('ranks entries, flips a sell to the move it missed, and shows the range of a swing', () => {
+    const html = text(render(overview(), { stats }))
+    expect(html).toContain('Held up best NVDA Buy Oct 2, 2026 Data centre demand +30.0%')
+    expect(html).toContain('AAPL Sell Oct 2, 2026 Taking profit −8.0% Missed +8.0%')
+    expect(html).toContain('−5.0% to +42.0% Ended +30.0%')
+  })
+
+  it('shows a pattern’s average only once enough trades have a result', () => {
+    const html = text(render(overview(), { stats }))
+    expect(html).toContain('+6.2% 3 of 4 gained Your other buys +2.1%')
+    expect(html).toMatch(/Bought after a drop .* Still forming 2 of 3 with a result/)
+    expect(html).toMatch(/Quick exits .* None yet/)
+    expect(html).toContain('−4.0% 1 of 3 gained Trades with one +5.0%')
+  })
+
+  it('puts comparisons before rankings, with no subtitle', () => {
+    const html = text(render(overview(), { stats }))
+    const at = (s: string) => html.indexOf(s)
+    expect(at('Patterns in your trades')).toBeLessThan(at('By type and tag'))
+    expect(at('By type and tag')).toBeLessThan(at('Held up best'))
+    expect(at('Held up worst')).toBeLessThan(at('Largest swings'))
+    expect(html).not.toContain('How the price moved after')
+  })
+
+  it('points a pattern to the latest report when it covers the same habit', () => {
+    const withRunUp = overview()
+    withRunUp.reports[0].behaviors.push({ kind: 'run_up', subject: null, figures: [] })
+    expect(text(render(withRunUp, { stats }))).toMatch(/Bought after a run-up .* In your Oct 30 report →/)
+    expect(text(render(overview(), { stats }))).not.toContain('In your Oct 30 report')
+  })
+
+  it('scores each type and tag', () => {
+    const html = text(render(overview(), { stats }))
+    expect(html).toContain('Buy 6 +5.0% 50%')
+    expect(html).toContain('patient 2 −1.0% 50%')
+  })
+
+  it('says why a 30-day view is empty', () => {
+    const html = render(overview(), { stats, horizon: 'days30' })
+    expect(text(html)).toContain('No entry is 30 days old with a price yet.')
+    expect(html).toMatch(/aria-pressed="true"[^>]*>30 days after/)
+  })
+
+  it('places the swing’s end and the entry price on one scale', async () => {
+    const { swingScale } = await import('../utils/insightStats')
+    expect(swingScale({ low: -0.1, high: 0.3, change: 0.1 })).toEqual({ from: 0, to: 100, entry: 25, end: 50 })
+    // a range wholly above the entry price still shows the entry at the left edge
+    expect(swingScale({ low: 0.1, high: 0.2, change: 0.2 })).toEqual({ from: 50, to: 100, entry: 0, end: 100 })
   })
 })
 

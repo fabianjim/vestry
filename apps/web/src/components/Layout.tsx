@@ -2,7 +2,7 @@ import { ViewStateProvider } from '../contexts/ViewState'
 import { useState, useEffect, useCallback } from 'react'
 import { Link, useLocation, useNavigate, Outlet } from 'react-router-dom'
 import { authApi, demoApi, type SessionUser } from '../services/api'
-import { visibleNavItems } from './navItems'
+import { navItems } from './navItems'
 import {
   LogoutIcon,
   GithubIcon,
@@ -47,7 +47,7 @@ export default function Layout({ user, priceRevision }: { user: SessionUser; pri
   const [remainingTrades, setRemainingTrades] = useState(3)
   const location = useLocation()
   const navigate = useNavigate()
-  const items = visibleNavItems(user.insightsAvailable)
+  const items = navItems
 
   useEffect(() => {
     const handleResize = () => {

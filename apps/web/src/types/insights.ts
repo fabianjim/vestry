@@ -91,3 +91,48 @@ export type FeedbackRequest = {
   reaction: BehaviorReaction
   note: string | null
 }
+
+// Insights counted by vestry from entries, trades and stored prices, mirroring InsightStatsService. No AI involved.
+// A result is a fraction signed in the decision's favor: a sell's is the price's move flipped.
+
+export type StatsHorizon = 'sinceEntry' | 'days30'
+
+export type EntryResult = {
+  entryId: number
+  entryType: import('./journal').JournalEntryType
+  ticker: string
+  timestamp: string
+  excerpt: string
+  price: number
+  result: number
+  // the price's own move, and its highest and lowest point, from the entry's price
+  change: number
+  high: number
+  low: number
+  // the last stored price used
+  asOf: string
+}
+
+export type StatsGroupKind = 'RUN_UP' | 'DIP' | 'QUICK_EXIT' | 'NO_REASON'
+
+export type StatsGroup = {
+  kind: StatsGroupKind
+  count: number
+  known: number
+  average: number | null
+  hitRate: number | null
+  baselineKnown: number
+  baselineAverage: number | null
+}
+
+export type ScoreRow = { kind: 'TYPE' | 'TAG'; name: string; color: string | null; count: number; average: number; hitRate: number }
+
+export type HorizonStats = {
+  best: EntryResult[]
+  worst: EntryResult[]
+  swings: EntryResult[]
+  groups: StatsGroup[]
+  scorecard: ScoreRow[]
+}
+
+export type InsightStats = { priced: number; sinceEntry: HorizonStats; days30: HorizonStats }

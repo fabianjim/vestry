@@ -125,6 +125,12 @@ export const insightsQueries = {
     retry: false,
   }),
   all: ['insights'] as const,
+  // outside insights.all: it follows trades, entries and prices, not reports
+  stats: () => queryOptions({
+    queryKey: ['insight-stats'],
+    queryFn: ({ signal }) => insightsApi.stats(signal),
+    staleTime: 60_000,
+  }),
   overview: () => queryOptions({
     queryKey: [...insightsQueries.all, 'overview'],
     queryFn: ({ signal }) => insightsApi.overview(signal),
