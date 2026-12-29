@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test'
-import { demoReport, overview } from '../src/utils/insights.fixtures'
+import { demoReport, demoStats, overview } from '../src/utils/insights.fixtures'
 
 /** Visible elements that extend past the viewport, outside an intentional [data-scroll-x] region. */
 function horizontalOverflow(page: Page) {
@@ -58,10 +58,10 @@ test.describe('workspace pages', () => {
     // without motion, each check sees the card at rest
     await page.emulateMedia({ reducedMotion: 'reduce' })
     await page.goto('/insights')
-    await page.getByRole('heading', { name: 'Your numbers' }).waitFor()
-    const generate = page.getByRole('button', { name: 'Generate report' })
-    test.skip(!(await generate.isVisible().catch(() => false)), 'Needs a saved demo report from hindsight.')
-    await generate.click()
+    await page.getByRole('heading', { name: 'Patterns across your entries' }).waitFor()
+    const openReport = page.getByRole('button', { name: 'Open full report' })
+    test.skip(!(await openReport.isVisible().catch(() => false)), 'Needs a saved demo report from hindsight.')
+    await openReport.click()
     const counter = page.getByText(/^\d+ of \d+$/)
     await counter.waitFor()
     const count = Number((await counter.textContent())!.split(' of ')[1])
@@ -78,15 +78,16 @@ test.describe('workspace pages', () => {
     }
     await page.getByRole('button', { name: '← Back' }).click()
     await expect(counter).toHaveCount(0)
-    await expect(page.getByRole('button', { name: 'View current report' })).toBeVisible()
+    await expect(page.getByRole('button', { name: 'Open full report' })).toBeVisible()
   })
 
   test('the keys keep working after an arrow click reaches the closing page', async ({ page }) => {
     await page.route(/\/api\/insights\/availability/, route => route.fulfill({ json: { available: true } }))
-    await page.route(/\/api\/insights(\?.*)?$/, route => route.fulfill({ json: overview({ canGenerate: true, blockedReason: null }) }))
+    await page.route(/\/api\/insights\/stats/, route => route.fulfill({ json: demoStats }))
+    await page.route(/\/api\/insights(\?.*)?$/, route => route.fulfill({ json: overview() }))
     await page.route(/\/api\/insights\/reports\/\d{4}/, route => route.fulfill({ json: demoReport }))
     await page.goto('/insights')
-    await page.getByRole('button', { name: 'Generate report' }).click()
+    await page.getByRole('button', { name: 'Open full report' }).click()
     const counter = page.locator('span[aria-live]')
     await expect(counter).toHaveText('1 of 4')
     for (const card of [2, 3, 4]) {

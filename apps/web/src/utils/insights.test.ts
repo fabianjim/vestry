@@ -2,10 +2,10 @@ import { describe, expect, it } from 'vitest'
 import type { Behavior } from '../types/insights'
 import type { JournalEntry } from '../types/journal'
 import {
-  behaviorName, behaviorTitle, blockedReason, consequence, evidenceTimeline, isKnownKind, kindFacts, needHint,
-  paneKey, reportDayLong, shownBehaviors, sinceLast,
+  behaviorName, behaviorTitle, blockedReason, consequence, evidenceTimeline, isKnownKind, kindFacts, meaningfulReports,
+  morningUpdate, needHint, paneKey, reportDayLong, shownBehaviors, sinceLast, updatedBehaviors,
 } from './insights'
-import { behavior, demoReport } from './insights.fixtures'
+import { behavior, demoReport, figures } from './insights.fixtures'
 
 const [priceAction, anxious, concentration, sizing] = demoReport.behaviors
 
@@ -103,6 +103,44 @@ it('moves between cards with the arrow keys and closes on Escape', () => {
   expect(paneKey('ArrowLeft', 0, 4)).toBeNull()
   expect(paneKey('Escape', 1, 4)).toBe('close')
   expect(paneKey('Enter', 1, 4)).toBeNull()
+})
+
+describe('morning updates and duplicate report suppression', () => {
+  const report = (day: string, items: [string, number][]) => ({
+    day,
+    generatedAt: `${day}T08:00:00Z`,
+    behaviors: items.map(([kind, decisions]) => ({ kind, subject: null, figures: figures({ decisions }) })),
+  })
+
+  it('drops consecutive unchanged snapshots and keeps days with new behaviors or new backing decisions', () => {
+    const oct16 = report('2026-10-16', [['run_up', 3]])
+    const oct17Duplicate = report('2026-10-17', [['run_up', 3]])
+    const oct20MoreDecisions = report('2026-10-20', [['run_up', 4]])
+    const oct21Duplicate = report('2026-10-21', [['run_up', 4]])
+    const oct25NewBehavior = report('2026-10-25', [['run_up', 4], ['fomo', 3]])
+
+    const distinct = meaningfulReports([oct25NewBehavior, oct21Duplicate, oct20MoreDecisions, oct17Duplicate, oct16])
+    expect(distinct.map(r => r.day)).toEqual(['2026-10-25', '2026-10-20', '2026-10-16'])
+    expect(updatedBehaviors(oct17Duplicate, oct16)).toEqual([])
+    expect(updatedBehaviors(oct20MoreDecisions, oct16)).toMatchObject([{ isNew: false, addedDecisions: 1 }])
+    expect(updatedBehaviors(oct25NewBehavior, oct20MoreDecisions)).toMatchObject([{ isNew: true, addedDecisions: 3 }])
+  })
+
+  it('surfaces a morning update only when a changed report landed today', () => {
+    const oct29 = report('2026-10-29', [['run_up', 3]])
+    const oct30Changed = report('2026-10-30', [['run_up', 4], ['fomo', 3]])
+    const oct30Unchanged = report('2026-10-30', [['run_up', 3]])
+
+    expect(morningUpdate([oct30Changed, oct29], '2026-10-30')).toEqual({
+      day: '2026-10-30',
+      firstIndex: 0,
+      newCount: 1,
+      updatedCount: 1,
+      summary: '1 new behavior found, 1 behavior updated with new decisions',
+    })
+    expect(morningUpdate([oct30Changed, oct29], '2026-10-31')).toBeNull()
+    expect(morningUpdate([oct30Unchanged, oct29], '2026-10-30')).toBeNull()
+  })
 })
 
 it('uses no "·" separator in any worded string', () => {

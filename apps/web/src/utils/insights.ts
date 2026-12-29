@@ -188,6 +188,83 @@ export function paneKey(key: string, index: number, count: number): { move: numb
 /** The behaviors the page can word, in hindsight's order; cards are numbered from these. */
 export const shownBehaviors = <T extends Identity>(behaviors: T[]): T[] => behaviors.filter(b => isKnownKind(b.kind))
 
+/** The shown behaviors of a report that weren't in the one before it; all of them when there was none. */
+export function newBehaviors<T extends Identity>(report: { behaviors: T[] }, previous: { behaviors: T[] } | undefined): T[] {
+  const before = new Set((previous?.behaviors ?? []).map(behaviorKey))
+  return shownBehaviors(report.behaviors).filter(b => !before.has(behaviorKey(b)))
+}
+
+export type FiguredIdentity = Identity & { figures: BehaviorFigure[] }
+
+export const decisionsCount = (behavior: Pick<FiguredIdentity, 'figures'>): number =>
+  figureMap(behavior.figures).get('decisions') ?? 0
+
+/** Shown behaviors that are either brand-new or backed by more decisions than in the previous report. */
+export function updatedBehaviors<T extends FiguredIdentity>(
+  report: { behaviors: T[] },
+  previous: { behaviors: T[] } | undefined,
+): { behavior: T; isNew: boolean; addedDecisions: number }[] {
+  const shown = shownBehaviors(report.behaviors)
+  if (!previous) {
+    return shown.map(behavior => ({ behavior, isNew: true, addedDecisions: decisionsCount(behavior) }))
+  }
+  const before = new Map(shownBehaviors(previous.behaviors).map(b => [behaviorKey(b), decisionsCount(b)]))
+  return shown.flatMap<{ behavior: T; isNew: boolean; addedDecisions: number }>(behavior => {
+    const prevCount = before.get(behaviorKey(behavior))
+    if (prevCount === undefined) {
+      return [{ behavior, isNew: true, addedDecisions: decisionsCount(behavior) }]
+    }
+    const added = decisionsCount(behavior) - prevCount
+    return added > 0 ? [{ behavior, isNew: false, addedDecisions: added }] : []
+  })
+}
+
+/**
+ * Drops consecutive duplicate snapshots where neither a new behavior appeared nor an existing behavior gained
+ * backing decisions. Input and output are ordered newest-first.
+ */
+export function meaningfulReports(reports: ReportSummary[]): ReportSummary[] {
+  if (reports.length <= 1) return reports
+  const chronological = [...reports].reverse()
+  const kept: ReportSummary[] = []
+  for (const report of chronological) {
+    const previous = kept[kept.length - 1]
+    if (!previous || updatedBehaviors(report, previous).length > 0) {
+      kept.push(report)
+    }
+  }
+  return kept.reverse()
+}
+
+export type MorningUpdate = {
+  day: string
+  firstIndex: number
+  newCount: number
+  updatedCount: number
+  summary: string
+}
+
+/**
+ * Displayed only when the newest meaningful report landed on `todayDay` and introduced new behaviors
+ * or added backing decisions to an existing behavior.
+ */
+export function morningUpdate(reports: ReportSummary[], todayDay: string): MorningUpdate | null {
+  const distinct = meaningfulReports(reports)
+  const [latest, previous] = distinct
+  if (!latest || latest.day !== todayDay) return null
+  const shown = shownBehaviors(latest.behaviors)
+  const changes = updatedBehaviors(latest, previous)
+  if (!changes.length || !shown.length) return null
+  const firstKey = behaviorKey(changes[0].behavior)
+  const firstIndex = Math.max(0, shown.findIndex(b => behaviorKey(b) === firstKey))
+  const newCount = changes.filter(c => c.isNew).length
+  const updatedCount = changes.length - newCount
+  const parts: string[] = []
+  if (newCount > 0) parts.push(`${plural(newCount, 'new behavior', 'new behaviors')} found`)
+  if (updatedCount > 0) parts.push(`${plural(updatedCount, 'behavior', 'behaviors')} updated with new decisions`)
+  return { day: latest.day, firstIndex, newCount, updatedCount, summary: parts.join(', ') }
+}
+
 /** A day this behavior quoted, placed along the months: position runs from 0 to 1 across the whole span. */
 export type EvidenceMark = { date: string; position: number; entryIds: number[]; label: string }
 export type EvidenceTimeline = { months: Month[]; marks: EvidenceMark[] }

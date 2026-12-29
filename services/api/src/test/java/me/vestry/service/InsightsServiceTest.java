@@ -385,7 +385,7 @@ class InsightsServiceTest {
         verifyNoInteractions(transactions, entries, feedback);
     }
 
-    // demo
+    // demo & scheduled morning runs
 
     @Test
     void demoReportPointsAtTheVisitorsCopiesFromTheSession() {
@@ -427,15 +427,42 @@ class InsightsServiceTest {
     }
 
     @Test
-    void demoGenerationSkipsTheGateAndPostsTheFacts() {
+    void demoGenerationBootstrapsFirstReportAndSkipsWhenUnchanged() {
         var template = user(1);
         var response = ready(report(TODAY, clock.instant(), true, List.of(), List.of()));
+        when(hindsight.listBehaviorReports(1, null, 1)).thenReturn(listReady(emptyList()));
         when(facts.build(template)).thenReturn(FACTS);
         when(hindsight.createBehaviorReport(1, FACTS)).thenReturn(response);
 
         assertEquals(response, service.generateDemo(template));
-        verify(gate, never()).blocked(anyInt(), any(), any(), any());
+        verify(gate).reportSaved(eq(1), any());
         assertTrue(tasks.isEmpty(), "the scheduler waits for it");
+
+        // once a report exists, an unchanged template skips without calling hindsight's POST
+        when(hindsight.listBehaviorReports(1, null, 1))
+                .thenReturn(listReady(new BehaviorReportList(List.of(new ReportSummary(DAY, GENERATED, List.of())), false, null)));
+        when(gate.blocked(1, DAY, GENERATED, null)).thenReturn(Blocked.NOTHING_NEW);
+        var skipped = service.generateDemo(template);
+        assertEquals(ReportStatus.READY, skipped.status());
+        assertNull(skipped.report());
+        verify(hindsight, times(1)).createBehaviorReport(anyInt(), any());
+    }
+
+    @Test
+    void morningGenerationAdvancesGateEvenWhenEmptyAndSkipsWhenUnavailable() {
+        when(hindsight.listBehaviorReports(4, null, 1)).thenReturn(listUnavailable());
+        assertEquals(ReportStatus.UNAVAILABLE, service.generateMorning(user).status());
+        verify(gate, never()).reportSaved(anyInt(), any());
+
+        when(hindsight.listBehaviorReports(4, null, 1)).thenReturn(listReady(emptyList()));
+        when(gate.blocked(4, null, null, null)).thenReturn(null);
+        when(facts.build(user)).thenReturn(FACTS);
+        when(hindsight.createBehaviorReport(4, FACTS))
+                .thenReturn(ready(report(TODAY, clock.instant(), false, List.of(), List.of())));
+
+        var empty = service.generateMorning(user);
+        assertEquals(ReportStatus.READY, empty.status());
+        verify(gate).reportSaved(eq(4), any());
     }
 
     /** Both list reads (generate's and the overview's) answer with no reports and no attempt. */

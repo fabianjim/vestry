@@ -104,4 +104,32 @@ class UserRepositoryTest {
         assertEquals(changed, afterSave.getInputsChangedAt());
         assertEquals(factsAt, afterSave.getReportFactsAt());
     }
+
+    @Test
+    void findsOnlyNonDemoUsersWithPriorDayChangesAfterLastFactsCheck() {
+        Instant before = Instant.parse("2026-10-29T04:00:00Z"); // start of Oct 29 in NY
+        int dueNeverChecked = userRepository.saveAndFlush(new User("due_first", "pw")).getId();
+        userRepository.markInsightInputsChanged(dueNeverChecked, Instant.parse("2026-10-28T20:00:00Z"));
+
+        int dueChangedSince = userRepository.saveAndFlush(new User("due_again", "pw")).getId();
+        userRepository.markInsightReportFacts(dueChangedSince, Instant.parse("2026-10-27T08:00:00Z"));
+        userRepository.markInsightInputsChanged(dueChangedSince, Instant.parse("2026-10-28T15:00:00Z"));
+
+        int alreadyChecked = userRepository.saveAndFlush(new User("checked", "pw")).getId();
+        userRepository.markInsightInputsChanged(alreadyChecked, Instant.parse("2026-10-28T15:00:00Z"));
+        userRepository.markInsightReportFacts(alreadyChecked, Instant.parse("2026-10-28T16:00:00Z"));
+
+        int changedToday = userRepository.saveAndFlush(new User("today_change", "pw")).getId();
+        userRepository.markInsightInputsChanged(changedToday, Instant.parse("2026-10-29T04:30:00Z"));
+
+        User demo = new User("demo_acct", "pw");
+        demo.setDemo(true);
+        int demoId = userRepository.saveAndFlush(demo).getId();
+        userRepository.markInsightInputsChanged(demoId, Instant.parse("2026-10-28T18:00:00Z"));
+
+        entityManager.clear();
+
+        var found = userRepository.findUsersDueForMorningInsights(before).stream().map(User::getId).toList();
+        assertEquals(java.util.List.of(dueNeverChecked, dueChangedSince), found);
+    }
 }

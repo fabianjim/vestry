@@ -56,7 +56,7 @@ Vestry is a portfolio journal for casual, reflective investors. It connects port
 **Hindsight (AI service)**
 - `HindsightClient` never throws; a blank `HINDSIGHT_URL` or `HINDSIGHT_SERVICE_TOKEN` turns it off. Page reads (`insights`, `latestBriefing`) use a 2 s timeout and a circuit breaker. Reflect with AI (`reflectionAid`) runs on a click, so it waits up to 45 s and skips the breaker.
 - `ReflectionAidService` computes the facts hindsight sees (latest price, shares from the ledger, trades since) and picks the later entries; hindsight enforces the daily limits. Demo visitors only read the template account's saved aids (`reflectDemo`, mapped through `DemoSession.templateEntryIds`) and never cause a model call; `DemoScheduler` refreshes them nightly within hindsight's daily limit.
-- The Insights page also shows "Your numbers" (`InsightStatsService`, `GET /api/insights/stats`): counted by vestry from entries, trades, stored prices and already-stored run-ups, with no hindsight call. So the page and its nav item stay up when hindsight is off; only the reports area hides.
+- The Insights page pairs Hindsight's backed behavior reports (`InsightsScheduler` runs morning-after checks at 04:00 New York for users with prior-day changes, and `DemoScheduler` skips unchanged demo runs) with deterministic per-entry results by type and tag from `InsightStatsService` (`/api/insights/stats`). With Hindsight off or unreachable, deterministic entry patterns still render.
 
 ## Frontend conventions
 

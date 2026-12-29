@@ -217,15 +217,51 @@ public class InsightsService {
         return Start.STARTED;
     }
 
-    /** Daily for the demo template, so visitors always have a report to read. Skips the gate. */
+    private static final BehaviorReportResponse UNAVAILABLE_RESPONSE =
+            new BehaviorReportResponse(ReportStatus.UNAVAILABLE, null);
+
+    /**
+     * Morning-after scheduled run for a user whose inputs changed on an earlier day. Runs on the scheduler thread
+     * so accounts are checked one at a time, and advances the gate mark even on an unsaved empty report so quiet
+     * accounts aren't re-checked every morning without new activity.
+     */
+    public BehaviorReportResponse generateMorning(User user) {
+        int userId = user.getId();
+        if (running(userId)) return UNAVAILABLE_RESPONSE;
+        var list = hindsight.listBehaviorReports(userId, null, 1);
+        if (list.status() != ReportStatus.READY) return UNAVAILABLE_RESPONSE;
+        if (blocked(user, list.list(), jobs.get(userId)) != null) {
+            return new BehaviorReportResponse(ReportStatus.READY, null);
+        }
+        if (!claim(userId)) return UNAVAILABLE_RESPONSE;
+        return runSync(user, true);
+    }
+
+    /**
+     * Scheduled check for the demo template: bootstraps the first report when none exists, and afterwards runs only
+     * when the template account's inputs changed instead of saving identical weekday snapshots.
+     */
     public BehaviorReportResponse generateDemo(User template) {
-        return create(template);
+        int userId = template.getId();
+        if (running(userId)) return UNAVAILABLE_RESPONSE;
+        var list = hindsight.listBehaviorReports(userId, null, 1);
+        if (list.status() != ReportStatus.READY) return UNAVAILABLE_RESPONSE;
+        if (!list.list().reports().isEmpty() && blocked(template, list.list(), jobs.get(userId)) != null) {
+            return new BehaviorReportResponse(ReportStatus.READY, null);
+        }
+        if (!claim(userId)) return UNAVAILABLE_RESPONSE;
+        return runSync(template, true);
     }
 
     private void run(User user) {
+        runSync(user, false);
+    }
+
+    private BehaviorReportResponse runSync(User user, boolean markEmpty) {
         var done = new Job(JobState.UNAVAILABLE, clock.instant(), List.of());
+        BehaviorReportResponse response = UNAVAILABLE_RESPONSE;
         try {
-            var response = create(user);
+            response = create(user, markEmpty);
             var report = response.report();
             done = switch (response.status()) {
                 case READY -> report == null ? done
@@ -240,18 +276,22 @@ public class InsightsService {
         } finally {
             jobs.put(user.getId(), done);
         }
+        return response;
     }
 
     /** No transaction: the model call takes up to two minutes and must not hold a database connection. */
-    private BehaviorReportResponse create(User user) {
+    private BehaviorReportResponse create(User user, boolean markEmpty) {
         // the report covers changes up to here, not up to when hindsight saves it
         Instant factsFrom = clock.instant();
         var response = hindsight.createBehaviorReport(user.getId(), facts.build(user));
         var report = response.report();
-        // hindsight returns today's earlier report as is; only a report saved from these facts moves the mark
-        if (response.status() == ReportStatus.READY && report != null && report.saved()
-                && report.generatedAt() != null && !report.generatedAt().isBefore(factsFrom)) {
-            gate.reportSaved(user.getId(), factsFrom);
+        // hindsight returns today's earlier report as is; only a fresh saved report (or a scheduled empty check) moves the mark
+        if (response.status() == ReportStatus.READY && report != null) {
+            boolean freshSave = report.saved() && report.generatedAt() != null && !report.generatedAt().isBefore(factsFrom);
+            boolean emptyCheck = markEmpty && !report.saved();
+            if (freshSave || emptyCheck) {
+                gate.reportSaved(user.getId(), factsFrom);
+            }
         }
         return response;
     }

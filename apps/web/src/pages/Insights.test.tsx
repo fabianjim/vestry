@@ -3,188 +3,179 @@ import { renderToString } from 'react-dom/server'
 import { QueryClientProvider } from '@tanstack/react-query'
 import { createQueryClient } from '../services/queryClient'
 import { insightsQueries } from '../services/queries'
-import type { EntryResult, HorizonStats, InsightStats, InsightsOverview, StatsHorizon } from '../types/insights'
-import { demoReport, overview } from '../utils/insights.fixtures'
+import type { BehaviorReport, InsightStats, InsightsOverview, ReportSummary, StatsHorizon } from '../types/insights'
+import { newBehaviors } from '../utils/insights'
+import { demoReport, demoStats, figures, overview } from '../utils/insights.fixtures'
 import BehaviorCard from '../components/insights/BehaviorCard'
 import type { JournalEntry } from '../types/journal'
 import { InsightsView, type Pane } from './Insights'
 
 const noop = () => {}
-type Options = Partial<{ unreachable: boolean; aiOff: boolean; isDemo: boolean; demoGenerated: boolean; pane: Pane; generating: boolean; generateError: string; hasOlder: boolean; stats: InsightStats; horizon: StatsHorizon }>
+type Options = Partial<{
+  unreachable: boolean
+  aiOff: boolean
+  pane: Pane
+  archive: boolean
+  hasOlder: boolean
+  activeReport: BehaviorReport | undefined
+  stats: InsightStats | undefined
+  statsLoading: boolean
+  statsError: boolean
+  horizon: StatsHorizon
+  todayDay: string
+  dismissedDay: string | null
+}>
 
 const render = (state: InsightsOverview | undefined, options: Options = {}) => {
   const client = createQueryClient()
   client.setQueryData(insightsQueries.behaviorReport(demoReport.day).queryKey, demoReport)
+  const activeReport = 'activeReport' in options ? options.activeReport : (state?.reports.length ? demoReport : undefined)
+  const stats = 'stats' in options ? options.stats : demoStats
   return renderToString(
     <QueryClientProvider client={client}>
-      <InsightsView overview={state} aiOff={options.aiOff ?? false} unreachable={options.unreachable ?? false} loading={false}
-        stats={options.stats} statsError={false} horizon={options.horizon ?? 'sinceEntry'} onHorizon={noop} isDemo={options.isDemo ?? false} demoGenerated={options.demoGenerated ?? false}
-        pane={options.pane ?? null} generating={options.generating ?? false} generateError={options.generateError ?? null}
-        reports={state?.reports ?? []} hasOlder={options.hasOlder ?? false} loadingOlder={false} olderError={false}
+      <InsightsView
+        overview={state}
+        activeReport={activeReport}
+        stats={stats}
+        statsLoading={options.statsLoading ?? false}
+        statsError={options.statsError ?? false}
+        horizon={options.horizon ?? 'SINCE_ENTRY'}
+        aiOff={options.aiOff ?? false}
+        unreachable={options.unreachable ?? false}
+        loading={false}
+        pane={options.pane ?? null}
+        archive={options.archive ?? false}
+        reports={state?.reports ?? []}
+        hasOlder={options.hasOlder ?? false}
+        loadingOlder={false}
+        olderError={false}
         entries={undefined}
-        onGenerate={noop} onOpen={noop} onPaneIndex={noop} onClosePane={noop} onShowOlder={noop} onOpenEntry={noop} />
+        todayDay={options.todayDay ?? '2026-10-31'}
+        dismissedDay={options.dismissedDay ?? null}
+        onHorizon={noop}
+        onOpen={noop}
+        onPaneIndex={noop}
+        onClosePane={noop}
+        onArchive={noop}
+        onShowOlder={noop}
+        onOpenEntry={noop}
+      />
     </QueryClientProvider>,
   )
 }
+
 const card = (index: number): Pane => ({ kind: 'report', day: demoReport.day, index })
 const text = (html: string) => html.replace(/<!-- -->/g, '').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ')
+const summary = (day: string, kinds: [string, number][]): ReportSummary => ({
+  day,
+  generatedAt: `${day}T15:00:00Z`,
+  behaviors: kinds.map(([kind, decisions]) => ({ kind, subject: null, figures: figures({ decisions }) })),
+})
 
-describe('Insights page states', () => {
-  it('offers Generate before the first report', () => {
-    const html = render(overview({ reports: [], canGenerate: true, blockedReason: null }))
-    expect(html).toContain('>Generate report<')
-    expect(html).toContain('No reports yet.')
-    expect(html).not.toContain('Open latest report')
-  })
-
-  it('opens the latest report with a reason when Generate is gated', () => {
-    expect(text(render(overview()))).toContain('Updated today View current report')
-    expect(text(render(overview({ blockedReason: 'NOTHING_NEW' })))).toContain('Nothing new since Oct 30')
-  })
-
-  it('lists the latest report’s behaviors on the page, unknown results included, and skips unknown kinds', () => {
-    const html = text(render(overview(), { hasOlder: true }))
-    expect(html).toContain('Latest report Friday, Oct 30, 2026')
-    expect(html).toContain('Buying because the price was moving Momentum chasing +$1,240 4 of 5 gained')
-    expect(html).toContain('Decisions where you wrote about feeling anxious Emotional decisions Not known yet')
-    expect(html).toContain('Your largest buys Position sizing −$420')
-    expect(html).not.toContain('news_drift')
-    expect(html).toContain('Earlier reports Show older reports')
-  })
-
-  it('folds earlier reports away, each opening at its first behavior', () => {
-    const older = { day: '2026-10-16', generatedAt: '2026-10-16T15:00:00Z', behaviors: [] }
-    const state = overview()
-    const html = render({ ...state, reports: [...state.reports, older] })
-    expect(html).toContain('<details class="group mt-3">')
-    expect(html).not.toMatch(/<details[^>]*\sopen/)
-    expect(text(html)).toContain('Friday, Oct 16, 2026 0 behaviors')
-    // a single report with nothing older has no earlier list
-    expect(render(overview())).not.toContain('Earlier reports')
-  })
-
-  it('says a failed day is used, and that nothing was lost', () => {
-    const html = render(overview({ status: 'FAILED_TODAY', blockedReason: 'FAILED_TODAY' }))
-    expect(html).toContain('generate again tomorrow')
-    expect(html).toContain('View current report')
-  })
-
-  it('lists what is still forming when a run found nothing that qualifies', () => {
-    const html = text(render(overview({
-      reports: [], blockedReason: 'UPDATED_TODAY',
-      lastRun: { outcome: 'EMPTY', at: '2026-10-30T12:00:00Z', needs: [{ kind: 'fomo', subject: null, more: 2, reason: 'ENTRIES' }] },
-    })))
-    expect(html).toContain('Nothing stands out yet')
-    expect(html).toContain('Buying so as not to miss out Write about 2 more trades')
-  })
-
-  it('keeps the rest of Vestry usable when hindsight or vestry is unreachable', () => {
-    expect(render(overview({ unavailable: true, reports: [] }))).toContain('Reports can’t be reached right now')
-    expect(render(undefined, { unreachable: true })).toContain('Reports can’t be reached right now')
-  })
-
-  it('has no About column or intro', () => {
-    const html = render(overview())
-    expect(html).not.toContain('About Insights')
-    expect(html).not.toContain('A short report on habits')
-  })
-
-  it('shows only your numbers when hindsight is off', () => {
-    const html = text(render(undefined, { aiOff: true, stats }))
-    expect(html).toContain('Insights')
-    expect(html).toContain('Your numbers')
+describe('insights overview and morning-after reports', () => {
+  it('never offers a manual Generate button and renders backed behaviors alongside entry patterns', () => {
+    const html = text(render(overview()))
     expect(html).not.toContain('Generate report')
-    expect(html).not.toContain('Latest report')
-    expect(html).not.toContain('In your Oct 30 report')
-    expect(html).not.toContain('can’t be reached')
+    expect(html).toContain('Backed behaviors')
+    expect(html).toContain('Buying because the price was moving')
+    expect(html).toContain('Momentum chasing')
+    expect(html).toContain('+$1,240 +8.4%')
+    expect(html).toContain('Performance by entry type')
+    expect(html).toContain('Performance by tag')
+    expect(html).toContain('Entries by associated behavior')
   })
 
-  it('plays Generate in the demo once a report exists, and never calls it before', () => {
-    expect(render(overview({ canGenerate: true, blockedReason: null }), { isDemo: true })).toContain('>Generate report<')
-    const none = render(overview({ reports: [], canGenerate: false, blockedReason: null }), { isDemo: true })
-    expect(none).toContain('The demo’s report is being prepared.')
-    expect(none).not.toContain('Generate report')
-    const played = render(overview({ canGenerate: true, blockedReason: null }), { isDemo: true, demoGenerated: true })
-    expect(played).toContain('View current report')
-    expect(played).not.toContain('Generate report')
+  it('displays the morning callout only when today’s report found new behaviors or new backing decisions', () => {
+    const state = overview({
+      reports: [
+        ...overview().reports,
+        summary('2026-10-16', [['price_action', 4], ['no_plan', 3]]),
+      ],
+    })
+    // on the morning the changed report landed (2026-10-30), the callout appears
+    const morningHtml = text(render(state, { todayDay: '2026-10-30' }))
+    expect(morningHtml).toContain('Morning check complete: 3 new behaviors found, 1 behavior updated with new decisions')
+    expect(morningHtml).toContain('Review report')
+
+    // once reviewed/dismissed, or on a later day with no new report, the callout is hidden
+    expect(text(render(state, { todayDay: '2026-10-30', dismissedDay: '2026-10-30' }))).not.toContain('Morning check complete')
+    expect(text(render(state, { todayDay: '2026-10-31' }))).not.toContain('Morning check complete')
+
+    // if today's snapshot had the exact same behaviors and decision counts as the prior report, no callout is shown
+    const unchangedToday = overview({
+      reports: [
+        summary('2026-10-30', [['price_action', 4]]),
+        summary('2026-10-29', [['price_action', 4]]),
+      ],
+    })
+    expect(text(render(unchangedToday, { todayDay: '2026-10-30', activeReport: undefined }))).not.toContain('Morning check complete')
   })
 
-  it('shows a generate error', () => {
-    expect(render(overview(), { generateError: 'A new report isn’t available yet' })).toContain('A new report isn’t available yet')
+  it('counts a behavior as new when the report before didn’t have it, and everything in a first report', () => {
+    const latest = summary('2026-10-30', [['run_up', 3], ['fomo', 3], ['news_drift', 3]])
+    expect(newBehaviors(latest, summary('2026-10-16', [['run_up', 3]])).map(b => b.kind)).toEqual(['fomo'])
+    expect(newBehaviors(latest, undefined).map(b => b.kind)).toEqual(['run_up', 'fomo'])
+  })
+
+  it('leaves what is still forming to the full report', () => {
+    const html = text(render(overview({
+      reports: [],
+      lastRun: { outcome: 'EMPTY', at: '2026-10-30T12:00:00Z', needs: [{ kind: 'fomo', subject: null, more: 2, reason: 'ENTRIES' }] },
+    }), { activeReport: undefined }))
+    expect(html).toContain('No recurring behavior stands out yet')
+    expect(html).not.toContain('Still forming')
+    expect(html).not.toContain('Write about 2 more trades')
+  })
+
+  it('hides the report section when hindsight is off while keeping deterministic entry patterns up', () => {
+    const offHtml = text(render(undefined, { aiOff: true }))
+    expect(offHtml).not.toContain('Backed behaviors')
+    expect(offHtml).toContain('Performance by entry type')
+    expect(offHtml).toContain('Buy 1 of 2 positive +4.5%')
+    expect(offHtml).toContain('Sell 1 of 1 favorable +8.0%')
+  })
+
+  it('keeps entry patterns available when hindsight is temporarily unreachable', () => {
+    const html = text(render(undefined, { unreachable: true }))
+    expect(html).toContain('Behavior reports can’t be reached right now. Your entry patterns below remain available.')
+    expect(html).toContain('Performance by entry type')
+    expect(html).toContain('#momentum')
+  })
+
+  it('switches entry performance between since-entry and 30-day windows and links associated behaviors', () => {
+    const sinceHtml = text(render(overview(), { horizon: 'SINCE_ENTRY' }))
+    expect(sinceHtml).toContain('Buy 1 of 2 positive +4.5%')
+    expect(sinceHtml).toContain('Sell 1 of 1 favorable +8.0%')
+    expect(sinceHtml).not.toContain('loss avoided')
+    expect(sinceHtml).not.toContain('Feeling uneasy, taking a little off the table')
+    expect(sinceHtml).toContain('Behaviors: Momentum chasing')
+    expect(sinceHtml).toContain('#momentum 1 of 2 positive +4.5%')
+    expect(sinceHtml).toContain('Entries by associated behavior Buying because the price was moving Momentum chasing')
+    expect(sinceHtml).not.toContain('Undocumented trades')
+
+    const days30Html = text(render(overview(), { horizon: 'DAYS_30' }))
+    expect(days30Html).toContain('Buy 1 of 1 positive +6.0%')
+    expect(days30Html).toContain('No tagged entries have 30 days of price history yet.')
   })
 })
 
-const row = (entryId: number, overrides: Partial<EntryResult> = {}): EntryResult => ({
-  entryId, entryType: 'BUY', ticker: 'NVDA', timestamp: '2026-10-02T14:00:00Z', excerpt: 'Data centre demand', price: 100,
-  result: 0.3, change: 0.3, high: 0.42, low: -0.05, asOf: new Date().toISOString(), ...overrides,
-})
-const horizonStats = (overrides: Partial<HorizonStats> = {}): HorizonStats => ({
-  best: [row(1)],
-  worst: [row(2, { entryType: 'SELL', ticker: 'AAPL', result: -0.08, change: 0.08, excerpt: 'Taking profit' })],
-  swings: [row(1)],
-  groups: [
-    { kind: 'RUN_UP', count: 5, known: 4, average: 0.062, hitRate: 0.75, baselineKnown: 9, baselineAverage: 0.021 },
-    { kind: 'DIP', count: 2, known: 2, average: 0.1, hitRate: 1, baselineKnown: 11, baselineAverage: 0.03 },
-    { kind: 'QUICK_EXIT', count: 0, known: 0, average: null, hitRate: null, baselineKnown: 3, baselineAverage: 0.02 },
-    { kind: 'NO_REASON', count: 3, known: 3, average: -0.04, hitRate: 0.333, baselineKnown: 8, baselineAverage: 0.05 },
-  ],
-  scorecard: [
-    { kind: 'TYPE', name: 'BUY', color: null, count: 6, average: 0.05, hitRate: 0.5 },
-    { kind: 'TAG', name: 'patient', color: '#888888', count: 2, average: -0.01, hitRate: 0.5 },
-  ],
-  ...overrides,
-})
-const stats: InsightStats = { priced: 7, sinceEntry: horizonStats(), days30: horizonStats({ best: [], worst: [], swings: [] }) }
-
-describe('your numbers', () => {
-  it('ranks entries, flips a sell to the move it missed, and shows the range of a swing', () => {
-    const html = text(render(overview(), { stats }))
-    expect(html).toContain('Held up best NVDA Buy Oct 2, 2026 Data centre demand +30.0%')
-    expect(html).toContain('AAPL Sell Oct 2, 2026 Taking profit −8.0% Missed +8.0%')
-    expect(html).toContain('−5.0% to +42.0% Ended +30.0%')
-  })
-
-  it('shows a pattern’s average only once enough trades have a result', () => {
-    const html = text(render(overview(), { stats }))
-    expect(html).toContain('+6.2% 3 of 4 gained Your other buys +2.1%')
-    expect(html).toMatch(/Bought after a drop .* Still forming 2 of 3 with a result/)
-    expect(html).toMatch(/Quick exits .* None yet/)
-    expect(html).toContain('−4.0% 1 of 3 gained Trades with one +5.0%')
-  })
-
-  it('puts comparisons before rankings, with no subtitle', () => {
-    const html = text(render(overview(), { stats }))
-    const at = (s: string) => html.indexOf(s)
-    expect(at('Patterns in your trades')).toBeLessThan(at('By type and tag'))
-    expect(at('By type and tag')).toBeLessThan(at('Held up best'))
-    expect(at('Held up worst')).toBeLessThan(at('Largest swings'))
-    expect(html).not.toContain('How the price moved after')
-  })
-
-  it('points a pattern to the latest report when it covers the same habit', () => {
-    const withRunUp = overview()
-    withRunUp.reports[0].behaviors.push({ kind: 'run_up', subject: null, figures: [] })
-    expect(text(render(withRunUp, { stats }))).toMatch(/Bought after a run-up .* In your Oct 30 report →/)
-    expect(text(render(overview(), { stats }))).not.toContain('In your Oct 30 report')
-  })
-
-  it('scores each type and tag', () => {
-    const html = text(render(overview(), { stats }))
-    expect(html).toContain('Buy 6 +5.0% 50%')
-    expect(html).toContain('patient 2 −1.0% 50%')
-  })
-
-  it('says why a 30-day view is empty', () => {
-    const html = render(overview(), { stats, horizon: 'days30' })
-    expect(text(html)).toContain('No entry is 30 days old with a price yet.')
-    expect(html).toMatch(/aria-pressed="true"[^>]*>30 days after/)
-  })
-
-  it('places the swing’s end and the entry price on one scale', async () => {
-    const { swingScale } = await import('../utils/insightStats')
-    expect(swingScale({ low: -0.1, high: 0.3, change: 0.1 })).toEqual({ from: 0, to: 100, entry: 25, end: 50 })
-    // a range wholly above the entry price still shows the entry at the left edge
-    expect(swingScale({ low: 0.1, high: 0.2, change: 0.2 })).toEqual({ from: 50, to: 100, entry: 0, end: 100 })
+describe('earlier reports', () => {
+  it('collapses duplicate unchanged snapshots and marks behaviors new since the prior distinct report', () => {
+    const state = overview({
+      reports: [
+        ...overview().reports,
+        // an identical snapshot on Oct 31 should collapse away
+        { ...overview().reports[0], day: '2026-10-31', generatedAt: '2026-10-31T08:00:00Z' },
+        summary('2026-10-16', [['price_action', 4], ['no_plan', 3]]),
+      ].sort((a, b) => b.day.localeCompare(a.day)),
+    })
+    const raw = render(state, { archive: true, hasOlder: true })
+    expect(raw).toContain('placeholder="Search behaviors…"')
+    const html = text(raw)
+    expect(html).not.toContain('Saturday, Oct 31, 2026')
+    expect(html).toContain('Friday, Oct 30, 2026 Momentum chasing Emotional decisions new Concentration risk new Position sizing new 4 behaviors')
+    expect(html).toContain('Friday, Oct 16, 2026 Momentum chasing No exit plan 2 behaviors')
+    expect(html).toContain('Show older reports')
   })
 })
 
@@ -195,7 +186,6 @@ describe('report view', () => {
     expect(text(html)).toContain('Friday, Oct 30, 2026 2 of 4')
     expect(html).toContain('translateX(-100%)')
     expect(html.match(/aria-hidden="false"/g)).toHaveLength(1)
-    // the other three cards and the closing page
     expect(html.match(/aria-hidden="true" class="h-full w-full/g)).toHaveLength(4)
     expect(html).toMatch(/aria-label="Previous behavior"[^>]*rounded-full/)
     expect(html).toMatch(/aria-label="Next behavior"/)
@@ -219,15 +209,8 @@ describe('report view', () => {
     expect(html).toMatch(/aria-label="End of report"[^>]*\sdisabled=""/)
   })
 
-  it('shows a calm loading view while generating, with no percent or countdown', () => {
-    const html = render(overview({ status: 'GENERATING' }), { pane: { kind: 'generating' } })
-    expect(html).toContain('Reading your journal and trades')
-    expect(html).toContain('← Back')
-    expect(html).toContain('Generating…')
-    expect(html).not.toMatch(/\d+%/)
-  })
-
-  it('uses no "·" anywhere on the page', () => {
+  it('uses no "·" anywhere on the page or open pane', () => {
+    expect(render(overview(), { todayDay: '2026-10-30' })).not.toContain('·')
     for (const index of [0, 1, 2, 3, 4]) expect(render(overview(), { pane: card(index) })).not.toContain('·')
   })
 })
@@ -250,13 +233,11 @@ describe('behavior card', () => {
     const html = renderCard(0)
     const words = text(html)
     expect(words).toContain('Buying because the price was moving')
-    // closed, one line each; open, how many gained and the average per decision
     expect(words).toContain('These 5 decisions +$1,240 +8.4% 4 of 5 gained Total +$1,240 , average return +8.4% Average per decision +$248')
     expect(words).toContain('Your other 6 decisions +$2,210 +12.1% 4 of 5 gained, 1 not known yet')
     expect(html.match(/<details class="group\/row">/g)).toHaveLength(2)
     expect(words).toContain('Since your report on Oct 27: 1 new decision')
     expect(html).toContain('It keeps going up, I don’t want to be left behind')
-    // a deleted entry's words aren't shown again
     expect(html).toContain('Entry deleted')
     expect(html).not.toContain('removed words')
     expect(words).toContain('What would you have needed to see')

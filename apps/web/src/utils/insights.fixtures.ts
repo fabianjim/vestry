@@ -1,4 +1,4 @@
-import type { Behavior, BehaviorFigure, BehaviorReport, InsightsOverview } from '../types/insights'
+import type { Behavior, BehaviorFigure, BehaviorReport, InsightStats, InsightsOverview } from '../types/insights'
 
 // Test data shaped like the demo account's report: four behaviors, one whose results aren't known yet
 // (anxious trims, before sell outcomes land), and one kind the page doesn't know.
@@ -36,6 +36,9 @@ export const demoReport: BehaviorReport = {
         { entryId: 21, quote: 'It keeps going up, I don’t want to be left behind', entryExists: true },
         { entryId: 22, quote: 'removed words', entryExists: false },
       ],
+      entries: [
+        { entryId: 21, entryExists: true, entryType: 'BUY', ticker: 'NVDA', timestamp: '2026-10-16T15:00:00Z', body: 'It keeps going up, I don’t want to be left behind' },
+      ],
     }),
     behavior('emotional', 'anxious', {
       decisions: 4,
@@ -44,6 +47,9 @@ export const demoReport: BehaviorReport = {
       observation: 'When you wrote about feeling anxious, you trimmed rather than added.',
       question: 'What were you protecting when you trimmed?',
       citations: [{ entryId: 31, quote: 'Feeling uneasy, taking a little off the table', entryExists: true }],
+      entries: [
+        { entryId: 31, entryExists: true, entryType: 'SELL', ticker: 'AAPL', timestamp: '2026-10-18T15:00:00Z', body: 'Feeling uneasy, taking a little off the table' },
+      ],
     }),
     behavior('risk_concentration', null, {
       decisions: 2, outcomes: 2, pnl: 3100, avg_pnl: 1550, avg_return: 0.22, gains: 2,
@@ -70,6 +76,41 @@ export const demoReport: BehaviorReport = {
     { kind: 'loss_aversion', subject: null, more: 1, reason: 'TRADES' },
     { kind: 'news_drift', subject: null, more: 1, reason: 'TRADES' },
   ],
+}
+
+export const demoStats: InsightStats = {
+  priced: 6,
+  sinceEntry: {
+    entries: [
+      { entryId: 21, entryType: 'BUY', ticker: 'NVDA', timestamp: '2026-10-16T15:00:00Z', excerpt: 'It keeps going up, I don’t want to be left behind', price: 120, result: 0.15, change: 0.15, asOf: '2026-10-30T15:00:00Z' },
+      { entryId: 31, entryType: 'SELL', ticker: 'AAPL', timestamp: '2026-10-18T15:00:00Z', excerpt: 'Feeling uneasy, taking a little off the table', price: 210, result: 0.08, change: -0.08, asOf: '2026-10-30T15:00:00Z' },
+      { entryId: 41, entryType: 'BUY', ticker: 'TSLA', timestamp: '2026-10-20T15:00:00Z', excerpt: 'Going big on this one', price: 250, result: -0.06, change: -0.06, asOf: '2026-10-30T15:00:00Z' },
+    ],
+    best: [
+      { entryId: 21, entryType: 'BUY', ticker: 'NVDA', timestamp: '2026-10-16T15:00:00Z', excerpt: 'It keeps going up, I don’t want to be left behind', price: 120, result: 0.15, change: 0.15, asOf: '2026-10-30T15:00:00Z' },
+      { entryId: 31, entryType: 'SELL', ticker: 'AAPL', timestamp: '2026-10-18T15:00:00Z', excerpt: 'Feeling uneasy, taking a little off the table', price: 210, result: 0.08, change: -0.08, asOf: '2026-10-30T15:00:00Z' },
+    ],
+    worst: [
+      { entryId: 41, entryType: 'BUY', ticker: 'TSLA', timestamp: '2026-10-20T15:00:00Z', excerpt: 'Going big on this one', price: 250, result: -0.06, change: -0.06, asOf: '2026-10-30T15:00:00Z' },
+    ],
+    scorecard: [
+      { kind: 'TYPE', name: 'BUY', color: null, count: 2, positive: 1, average: 0.045, hitRate: 0.5, entryIds: [21, 41] },
+      { kind: 'TYPE', name: 'SELL', color: null, count: 1, positive: 1, average: 0.08, hitRate: 1, entryIds: [31] },
+      { kind: 'TAG', name: 'momentum', color: '#7eafe0', count: 2, positive: 1, average: 0.045, hitRate: 0.5, entryIds: [21, 41] },
+    ],
+  },
+  days30: {
+    entries: [
+      { entryId: 21, entryType: 'BUY', ticker: 'NVDA', timestamp: '2026-09-16T15:00:00Z', excerpt: 'It keeps going up, I don’t want to be left behind', price: 120, result: 0.06, change: 0.06, asOf: '2026-10-16T15:00:00Z' },
+    ],
+    best: [
+      { entryId: 21, entryType: 'BUY', ticker: 'NVDA', timestamp: '2026-09-16T15:00:00Z', excerpt: 'It keeps going up, I don’t want to be left behind', price: 120, result: 0.06, change: 0.06, asOf: '2026-10-16T15:00:00Z' },
+    ],
+    worst: [],
+    scorecard: [
+      { kind: 'TYPE', name: 'BUY', color: null, count: 1, positive: 1, average: 0.06, hitRate: 1, entryIds: [21] },
+    ],
+  },
 }
 
 export const overview = (values: Partial<InsightsOverview> = {}): InsightsOverview => ({

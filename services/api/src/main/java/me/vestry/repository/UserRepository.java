@@ -46,4 +46,11 @@ public interface UserRepository extends JpaRepository<User, Integer> {
     @Query("select u.insightInputsChangedAt as inputsChangedAt, u.insightReportFactsAt as reportFactsAt"
             + " from User u where u.id = :userId")
     Optional<InsightGateTimes> findInsightGate(@Param("userId") int userId);
+
+    /** Real accounts whose inputs changed before today and after the last facts check. */
+    @Query("select u from User u where u.demo = false and u.insightInputsChangedAt is not null"
+            + " and u.insightInputsChangedAt < :before"
+            + " and (u.insightReportFactsAt is null or u.insightInputsChangedAt > u.insightReportFactsAt)"
+            + " order by u.id")
+    List<User> findUsersDueForMorningInsights(@Param("before") Instant before);
 }

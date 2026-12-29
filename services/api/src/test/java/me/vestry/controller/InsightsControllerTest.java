@@ -86,7 +86,7 @@ class InsightsControllerTest {
 
     @Test
     void statsReadTheUsersRowsOrTheVisitorsSession() throws Exception {
-        var empty = new InsightStatsService.HorizonStats(List.of(), List.of(), List.of(), List.of(), List.of());
+        var empty = new InsightStatsService.HorizonStats(List.of(), List.of(), List.of(), List.of());
         var result = new InsightStatsService.Stats(3, empty, empty);
         when(stats.stats(any())).thenReturn(result);
         mvc.perform(get("/api/insights/stats").with(as(user(false))))

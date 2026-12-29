@@ -1,3 +1,5 @@
+import type { JournalEntryType } from './journal'
+
 // Behavior reports, mirroring InsightsService's views.
 // Kinds, figure keys and units stay strings: hindsight may add new ones, and the page skips what it doesn't know.
 
@@ -92,47 +94,55 @@ export type FeedbackRequest = {
   note: string | null
 }
 
-// Insights counted by vestry from entries, trades and stored prices, mirroring InsightStatsService. No AI involved.
-// A result is a fraction signed in the decision's favor: a sell's is the price's move flipped.
-
-export type StatsHorizon = 'sinceEntry' | 'days30'
+// Deterministic entry and decision statistics from InsightStatsService (/api/insights/stats)
+export type StatsHorizon = 'SINCE_ENTRY' | 'DAYS_30'
+export type StatsScoreKind = 'TYPE' | 'TAG'
 
 export type EntryResult = {
   entryId: number
-  entryType: import('./journal').JournalEntryType
+  entryType: JournalEntryType
   ticker: string
   timestamp: string
   excerpt: string
   price: number
   result: number
-  // the price's own move, and its highest and lowest point, from the entry's price
   change: number
-  high: number
-  low: number
-  // the last stored price used
   asOf: string
 }
 
-export type StatsGroupKind = 'RUN_UP' | 'DIP' | 'QUICK_EXIT' | 'NO_REASON'
-
-export type StatsGroup = {
-  kind: StatsGroupKind
-  count: number
-  known: number
-  average: number | null
-  hitRate: number | null
-  baselineKnown: number
-  baselineAverage: number | null
+export type StatsGroupMember = {
+  tradeId: number
+  ticker: string
+  side: string
+  shares: number
+  price: number
+  timestamp: string
+  result: number | null
+  change: number | null
+  asOf: string | null
+  entryId: number | null
 }
 
-export type ScoreRow = { kind: 'TYPE' | 'TAG'; name: string; color: string | null; count: number; average: number; hitRate: number }
+export type StatsScoreRow = {
+  kind: StatsScoreKind
+  name: string
+  color: string | null
+  count: number
+  positive: number
+  average: number
+  hitRate: number
+  entryIds: number[]
+}
 
 export type HorizonStats = {
+  entries: EntryResult[]
   best: EntryResult[]
   worst: EntryResult[]
-  swings: EntryResult[]
-  groups: StatsGroup[]
-  scorecard: ScoreRow[]
+  scorecard: StatsScoreRow[]
 }
 
-export type InsightStats = { priced: number; sinceEntry: HorizonStats; days30: HorizonStats }
+export type InsightStats = {
+  priced: number
+  sinceEntry: HorizonStats
+  days30: HorizonStats
+}

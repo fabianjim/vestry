@@ -47,7 +47,7 @@ public class DemoScheduler {
         }
     }
 
-    // After the reflection aids, weekdays only. Hindsight keeps the first report of each New York day, so a rerun costs nothing.
+    // After the reflection aids, weekdays only. Skips when the demo template has not changed since its last report.
     @Scheduled(cron = "0 45 3 * * MON-FRI", zone = "America/New_York")
     public void generateInsights() {
         if (!insights.available()) return;
@@ -55,8 +55,10 @@ public class DemoScheduler {
             try {
                 var response = insights.generateDemo(user);
                 if (response.status() == HindsightClient.ReportStatus.READY) {
-                    log.info("Generated the demo behavior report: {} behaviors, {} still forming",
-                            response.report().behaviors().size(), response.report().needs().size());
+                    if (response.report() != null) {
+                        log.info("Generated the demo behavior report: {} behaviors, {} still forming",
+                                response.report().behaviors().size(), response.report().needs().size());
+                    }
                 } else {
                     log.warn("Scheduled demo behavior report could not be generated: {}", response.status());
                 }

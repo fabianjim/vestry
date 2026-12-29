@@ -1,72 +1,184 @@
-import type { EntryResult, StatsGroup, StatsGroupKind } from '../types/insights'
+import { JOURNAL_STYLES } from '../constants/journalStyles'
+import type {
+  Behavior, BehaviorReport, EntryResult, HorizonStats, StatsGroupMember, StatsScoreRow,
+} from '../types/insights'
+import type { JournalEntryType } from '../types/journal'
+import { behaviorName, behaviorTitle, consequence, shownBehaviors, signedPercent, type Result } from './insights'
 
-/** A group needs this many results before its average is shown. */
-export const MIN_GROUP = 3
-/** A since-entry result whose last price is older than this says when it stops. */
-const STALE_MS = 7 * 24 * 60 * 60 * 1000
+const KNOWN_TYPES = new Set<string>(['BUY', 'SELL', 'INSIGHT', 'REFLECTION', 'MARKET_EVENT'])
 
-export const percent = (fraction: number) => `${fraction < 0 ? '−' : '+'}${Math.abs(fraction * 100).toFixed(1)}%`
-export const tone = (value: number) => (value < 0 ? 'text-loss' : value > 0 ? 'text-gain' : 'text-secondary')
+const isEntryType = (value: string): value is JournalEntryType => KNOWN_TYPES.has(value)
 
-export const GROUPS: Record<StatsGroupKind, { title: string; detail: string; baseline: string }> = {
-  RUN_UP: {
-    title: 'Bought after a run-up',
-    detail: 'The price had risen 10% or more over the 20 trading days before.',
-    baseline: 'Your other buys',
-  },
-  DIP: {
-    title: 'Bought after a drop',
-    detail: 'The price had fallen 10% or more over the 20 trading days before.',
-    baseline: 'Your other buys',
-  },
-  QUICK_EXIT: {
-    title: 'Quick exits',
-    detail: 'Sold out within two weeks of buying. The result is the price’s move after the sale, in its favor.',
-    baseline: 'Your longer holds',
-  },
-  NO_REASON: {
-    title: 'No written reason',
-    detail: 'Trades with no entry about that ticker on the same day.',
-    baseline: 'Trades with one',
-  },
+const countWords = (count: number, one: string, many: string) => `${count} ${count === 1 ? one : many}`
+
+export type ResolvedScoreRow = {
+  key: string
+  kind: 'TYPE' | 'TAG'
+  label: string
+  entryType: JournalEntryType | null
+  color: string | null
+  count: number
+  positive: number
+  hitText: string
+  average: number
+  entries: EntryResult[]
 }
 
-/** "3 of 5 gained", counted back from the share that gained. */
-export const gained = (hitRate: number, count: number) => `${Math.round(hitRate * count)} of ${count} gained`
-
-export type GroupState =
-  | { kind: 'none' }
-  | { kind: 'forming'; known: number }
-  | { kind: 'known'; average: number; hitRate: number; known: number }
-
-export function groupState(group: StatsGroup): GroupState {
-  if (group.count === 0) return { kind: 'none' }
-  if (group.known < MIN_GROUP || group.average == null || group.hitRate == null) return { kind: 'forming', known: group.known }
-  return { kind: 'known', average: group.average, hitRate: group.hitRate, known: group.known }
+/** Splits a horizon's scorecard into entry-type rows and tag rows, attaching each row's priced entries. */
+export function resolveScorecard(horizon: HorizonStats): {
+  byType: ResolvedScoreRow[]
+  byTag: ResolvedScoreRow[]
+} {
+  const byId = new Map(horizon.entries.map(entry => [entry.entryId, entry]))
+  const toRow = (row: StatsScoreRow): ResolvedScoreRow | null => {
+    if (row.kind === 'TYPE' && !isEntryType(row.name)) return null
+    const entryType = row.kind === 'TYPE' && isEntryType(row.name) ? row.name : null
+    const label = entryType ? JOURNAL_STYLES[entryType].label : row.name
+    const entries = row.entryIds.flatMap(id => byId.get(id) ?? [])
+    const hitVerb = entryType === 'SELL' ? 'favorable' : 'positive'
+    return {
+      key: `${row.kind}:${row.name}`,
+      kind: row.kind,
+      label,
+      entryType,
+      color: entryType ? JOURNAL_STYLES[entryType].color : row.color,
+      count: row.count,
+      positive: row.positive,
+      hitText: `${row.positive} of ${row.count} ${hitVerb}`,
+      average: row.average,
+      entries,
+    }
+  }
+  const byType: ResolvedScoreRow[] = []
+  const byTag: ResolvedScoreRow[] = []
+  for (const raw of horizon.scorecard) {
+    const resolved = toRow(raw)
+    if (!resolved) continue
+    if (resolved.kind === 'TYPE') byType.push(resolved)
+    else byTag.push(resolved)
+  }
+  return { byType, byTag }
 }
 
-/** A sell's result is the move it stepped out of; anything else's is the move itself. */
-export function resultNote(row: Pick<EntryResult, 'entryType' | 'change'>): string | null {
-  if (row.entryType !== 'SELL') return null
-  return row.change <= 0 ? `Avoided ${percent(row.change)}` : `Missed ${percent(row.change)}`
+/** Maps each journal entry ID referenced in the active report to the short names of the behaviors it backs. */
+export function entryBehaviorsMap(report: Pick<BehaviorReport, 'behaviors'> | undefined): Map<number, string[]> {
+  const map = new Map<number, string[]>()
+  if (!report) return map
+  const add = (entryId: number, name: string) => {
+    if (!name) return
+    const current = map.get(entryId) ?? []
+    if (!current.includes(name)) map.set(entryId, [...current, name])
+  }
+  for (const behavior of shownBehaviors(report.behaviors)) {
+    const name = behaviorName(behavior)
+    for (const citation of behavior.citations) {
+      if (citation.entryExists) add(citation.entryId, name)
+    }
+    for (const entry of behavior.entries) {
+      if (entry.entryExists) add(entry.entryId, name)
+    }
+  }
+  return map
 }
 
-const shortDate = new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric', year: 'numeric', timeZone: 'America/New_York' })
-export const entryDate = (timestamp: string) => shortDate.format(Date.parse(timestamp))
-
-/** The date prices stop at, when they stopped a while ago (a ticker no one holds is no longer fetched). */
-export function staleUntil(asOf: string, now = Date.now()): string | null {
-  return now - Date.parse(asOf) > STALE_MS ? entryDate(asOf) : null
+export type LinkedEntryItem = {
+  entryId: number
+  ticker: string | null
+  entryType: JournalEntryType | null
+  timestamp: string | null
+  result: number | null
 }
 
-/**
- * Where the entry's price, the range after it and the end sit on one scale, as percentages of its width.
- * The scale always includes zero, so the entry's own price is on it.
- */
-export function swingScale(row: Pick<EntryResult, 'low' | 'high' | 'change'>) {
-  const min = Math.min(row.low, 0)
-  const max = Math.max(row.high, 0)
-  const span = max - min || 1
-  const at = (value: number) => ((value - min) / span) * 100
-  return { from: at(row.low), to: at(row.high), entry: at(0), end: at(row.change) }
+export type AssociatedBehaviorRow = {
+  key: string
+  title: string
+  name: string
+  reportIndex: number | null
+  countText: string
+  hitText: string | null
+  avgReturn: number | null
+  pnl: number | null
+  baselineText: string | null
+  entries: LinkedEntryItem[]
+  members: StatsGroupMember[]
+}
+
+function reportBehaviorRow(
+  behavior: Behavior,
+  reportIndex: number,
+  pricedById: Map<number, EntryResult>,
+): AssociatedBehaviorRow {
+  const { group, baseline }: { group: Result | null; baseline: Result | null } = consequence(behavior)
+  const cited = behavior.citations.filter(c => c.entryExists).map(c => c.entryId)
+  const seen = new Set<number>()
+  const entries: LinkedEntryItem[] = []
+
+  for (const e of behavior.entries) {
+    if (!e.entryExists || seen.has(e.entryId)) continue
+    seen.add(e.entryId)
+    const priced = pricedById.get(e.entryId)
+    const entryType = e.entryType && isEntryType(e.entryType) ? e.entryType : priced?.entryType ?? null
+    entries.push({
+      entryId: e.entryId,
+      ticker: e.ticker ?? priced?.ticker ?? null,
+      entryType,
+      timestamp: e.timestamp ?? priced?.timestamp ?? null,
+      result: priced ? priced.result : null,
+    })
+  }
+  for (const entryId of cited) {
+    if (seen.has(entryId)) continue
+    seen.add(entryId)
+    const priced = pricedById.get(entryId)
+    entries.push({
+      entryId,
+      ticker: priced?.ticker ?? null,
+      entryType: priced?.entryType ?? null,
+      timestamp: priced?.timestamp ?? null,
+      result: priced ? priced.result : null,
+    })
+  }
+
+  const members: StatsGroupMember[] = behavior.trades
+    .filter(t => t.tradeExists && t.ticker && t.side && t.shares != null && t.price != null && t.timestamp)
+    .map(t => ({
+      tradeId: t.tradeId,
+      ticker: t.ticker!,
+      side: t.side!,
+      shares: t.shares!,
+      price: t.price!,
+      timestamp: t.timestamp!,
+      result: null,
+      change: null,
+      asOf: null,
+      entryId: null,
+    }))
+
+  const baselineText = baseline?.known
+    ? `Against ${signedPercent(baseline.known.avgReturn)} across ${baseline.label.toLowerCase()}`
+    : null
+
+  return {
+    key: `report:${behavior.kind}:${behavior.subject ?? ''}`,
+    title: behaviorTitle(behavior),
+    name: behaviorName(behavior),
+    reportIndex,
+    countText: group ? group.label : countWords(entries.length, 'entry', 'entries'),
+    hitText: group?.known ? group.known.detail : null,
+    avgReturn: group?.known ? group.known.avgReturn : null,
+    pnl: group?.known ? group.known.pnl : null,
+    baselineText,
+    entries,
+    members,
+  }
+}
+
+/** Builds the "Entries by associated behavior" rows from the behaviors in Hindsight's active report. */
+export function associatedBehaviors(
+  report: BehaviorReport | undefined,
+  horizon: HorizonStats | undefined,
+): AssociatedBehaviorRow[] {
+  const pricedById = new Map((horizon?.entries ?? []).map(entry => [entry.entryId, entry]))
+  const shown = report ? shownBehaviors(report.behaviors) : []
+  return shown.map((b, index) => reportBehaviorRow(b, index, pricedById))
 }
