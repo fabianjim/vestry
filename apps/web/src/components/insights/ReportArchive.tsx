@@ -5,6 +5,8 @@ import { ChevronLeftIcon } from '../icons'
 
 type Props = {
   reports: ReportSummary[]
+  // how many of the loaded reports to list
+  visible: number
   hasOlder: boolean
   loadingOlder: boolean
   olderError: boolean
@@ -15,16 +17,17 @@ type Props = {
 
 const QUIET = 'text-sm text-link hover:text-primary-hover transition-colors pointer-coarse:min-h-[40px] disabled:text-muted disabled:cursor-default'
 
-/** Every loaded report by date, searchable by the behaviors in it; a report opens at the first one that matches. */
-export default function ReportArchive({ reports, hasOlder, loadingOlder, olderError, onShowOlder, onOpen, onBack }: Props) {
+/** The newest `visible` reports by date, searchable by the behaviors in it; a report opens at the first one that matches. */
+export default function ReportArchive({ reports, visible, hasOlder, loadingOlder, olderError, onShowOlder, onOpen, onBack }: Props) {
   const [query, setQuery] = useState('')
   const [names, setNames] = useState<string[]>([])
-  const present = [...new Set(reports.flatMap(r => shownBehaviors(r.behaviors).map(behaviorName)))]
+  const listed = reports.slice(0, visible)
+  const present = [...new Set(listed.flatMap(r => shownBehaviors(r.behaviors).map(behaviorName)))]
   const q = query.trim().toLowerCase()
   const filtering = q.length > 0 || names.length > 0
   const matches = (b: ReportSummary['behaviors'][number]) => (!names.length || names.includes(behaviorName(b)))
     && (!q || behaviorName(b).toLowerCase().includes(q) || behaviorTitle(b).toLowerCase().includes(q))
-  const shown = reports.filter(r => !filtering || shownBehaviors(r.behaviors).some(matches))
+  const shown = listed.filter(r => !filtering || shownBehaviors(r.behaviors).some(matches))
   const toggle = (name: string) => setNames(list => (list.includes(name) ? list.filter(n => n !== name) : [...list, name]))
 
   return (
@@ -89,12 +92,12 @@ export default function ReportArchive({ reports, hasOlder, loadingOlder, olderEr
           })}
         </ul>
       ) : (
-        <p className="mt-6 text-sm text-muted">{filtering ? 'No loaded report has that behavior.' : 'No reports yet.'}</p>
+        <p className="mt-6 text-sm text-muted">{filtering ? 'No listed report has that behavior.' : 'No reports yet.'}</p>
       )}
 
-      {hasOlder && (
+      {(hasOlder || reports.length > visible) && (
         <button type="button" onClick={onShowOlder} disabled={loadingOlder} className={`${QUIET} mt-3`}>
-          {loadingOlder ? 'Loading…' : 'Show older reports'}
+          {loadingOlder ? 'Loading…' : 'Show more'}
         </button>
       )}
       {olderError && <p role="alert" className="mt-2 text-sm text-error">Older reports can’t be loaded right now.</p>}

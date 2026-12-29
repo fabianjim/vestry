@@ -2,8 +2,8 @@ import { describe, expect, it } from 'vitest'
 import type { Behavior } from '../types/insights'
 import type { JournalEntry } from '../types/journal'
 import {
-  behaviorName, behaviorTitle, blockedReason, consequence, evidenceTimeline, isKnownKind, kindFacts, meaningfulReports,
-  morningUpdate, needHint, paneKey, reportDayLong, shownBehaviors, sinceLast, updatedBehaviors,
+  behaviorName, behaviorTitle, blockedReason, consequence, distinctReports, evidenceTimeline, isKnownKind,
+  kindFacts, loadDistinctReports, meaningfulReports, morningUpdate, needHint, paneKey, reportDayLong, shownBehaviors, sinceLast, updatedBehaviors,
 } from './insights'
 import { behavior, demoReport, figures } from './insights.fixtures'
 
@@ -140,6 +140,43 @@ describe('morning updates and duplicate report suppression', () => {
     })
     expect(morningUpdate([oct30Changed, oct29], '2026-10-31')).toBeNull()
     expect(morningUpdate([oct30Unchanged, oct29], '2026-10-30')).toBeNull()
+  })
+})
+
+it('keeps archived reports where a behavior dropped out or came back, and collapses identical runs', () => {
+  const report = (day: string, kinds: string[]) => ({
+    day, generatedAt: '', behaviors: kinds.map(kind => ({ kind, subject: null, figures: figures({ decisions: 3 }) })),
+  })
+  const both = ['run_up', 'fomo']
+  const saved = [report('2026-10-05', both), report('2026-10-04', ['run_up']), report('2026-10-03', ['run_up']),
+    report('2026-10-02', ['fomo', 'run_up']), report('2026-10-01', both)]
+  expect(distinctReports(saved).map(r => r.day)).toEqual(['2026-10-05', '2026-10-03', '2026-10-01'])
+})
+
+describe('loadDistinctReports', () => {
+  // newest first; five days in a row share the same decisions, so each run of five is one distinct report
+  const saved = Array.from({ length: 28 }, (_, i) => ({
+    day: `2026-10-${String(28 - i).padStart(2, '0')}`,
+    generatedAt: '',
+    behaviors: [{ kind: 'run_up', subject: null, figures: figures({ decisions: 20 - Math.floor(i / 5) }) }],
+  }))
+  const fetchBefore = async (day: string) => {
+    const rest = saved.filter(r => r.day < day)
+    return { reports: rest.slice(0, 5), hasOlder: rest.length > 5 }
+  }
+
+  it('keeps loading past pages of duplicates until there are more than enough', async () => {
+    const first = saved.slice(0, 5)
+    expect(distinctReports(first)).toHaveLength(1)
+    const { reports, hasOlder } = await loadDistinctReports(first, true, 3, fetchBefore)
+    expect(distinctReports(reports)).toHaveLength(4)
+    expect(hasOlder).toBe(true)
+  })
+
+  it('stops when no older reports are left', async () => {
+    const { reports, hasOlder } = await loadDistinctReports(saved.slice(0, 5), true, 10, fetchBefore)
+    expect(reports).toEqual(saved)
+    expect(hasOlder).toBe(false)
   })
 })
 

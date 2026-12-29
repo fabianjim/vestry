@@ -57,7 +57,7 @@ export function BackedBehaviorsSection({
   aiOff,
   unreachable,
   loading,
-  hasOlder,
+  hasEarlier,
   onOpen,
   onEarlier,
 }: {
@@ -67,7 +67,7 @@ export function BackedBehaviorsSection({
   aiOff: boolean
   unreachable: boolean
   loading: boolean
-  hasOlder: boolean
+  hasEarlier: boolean
   onOpen: (day: string, index: number) => void
   onEarlier: () => void
 }) {
@@ -90,14 +90,14 @@ export function BackedBehaviorsSection({
             <span className="text-xs text-muted tabular-nums">Updated {reportDayShort(latest.day)}</span>
           )}
         </div>
-        {!unavailable && (latest || reports.length > 1 || hasOlder) && (
+        {!unavailable && (latest || hasEarlier) && (
           <div className="flex flex-wrap items-center gap-4">
             {latest && summaries.length > 0 && (
               <button type="button" onClick={() => onOpen(latest.day, 0)} className={QUIET}>
                 Open full report
               </button>
             )}
-            {(reports.length > 1 || hasOlder) && (
+            {hasEarlier && (
               <button type="button" onClick={onEarlier} className={QUIET}>
                 Earlier reports
               </button>

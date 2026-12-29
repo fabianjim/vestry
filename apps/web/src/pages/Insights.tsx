@@ -10,7 +10,7 @@ import { journalQueries } from '../services/queries'
 import type { BehaviorReport, InsightStats, InsightsOverview, ReportSummary, StatsHorizon } from '../types/insights'
 import type { JournalEntry } from '../types/journal'
 import { marketDay } from '../utils/dateUtils'
-import { meaningfulReports } from '../utils/insights'
+import { ARCHIVE_STEP, distinctReports, loadDistinctReports } from '../utils/insights'
 
 export type Pane = { kind: 'generating' } | { kind: 'report'; day: string; index: number } | null
 
@@ -29,6 +29,7 @@ type ViewProps = {
   // the earlier reports, in place of the page
   archive: boolean
   reports: ReportSummary[]
+  visibleReports: number
   hasOlder: boolean
   loadingOlder: boolean
   olderError: boolean
@@ -50,15 +51,16 @@ type ViewProps = {
  * tags, and associated behaviors.
  */
 export function InsightsView(props: ViewProps) {
-  const distinct = meaningfulReports(props.reports)
-  const latestDay = distinct[0]?.day ?? null
+  const archived = distinctReports(props.reports)
+  const latestDay = props.reports[0]?.day ?? null
   const todayDay = props.todayDay ?? marketDay(Date.now())
 
   return (
     <div className="mx-auto max-w-6xl">
       {props.archive ? (
         <ReportArchive
-          reports={distinct}
+          reports={archived}
+          visible={props.visibleReports}
           hasOlder={props.hasOlder}
           loadingOlder={props.loadingOlder}
           olderError={props.olderError}
@@ -74,7 +76,7 @@ export function InsightsView(props: ViewProps) {
 
           {!props.aiOff && !props.unreachable && !props.loading && (
             <MorningUpdateCallout
-              reports={distinct}
+              reports={props.reports}
               todayDay={todayDay}
               dismissedDay={props.dismissedDay ?? null}
               onReview={props.onOpen}
@@ -83,12 +85,12 @@ export function InsightsView(props: ViewProps) {
 
           <BackedBehaviorsSection
             overview={props.overview}
-            reports={distinct}
+            reports={props.reports}
             activeReport={props.activeReport}
             aiOff={props.aiOff}
             unreachable={props.unreachable}
             loading={props.loading}
-            hasOlder={props.hasOlder}
+            hasEarlier={props.hasOlder || archived.length > 1}
             onOpen={props.onOpen}
             onEarlier={() => props.onArchive(true)}
           />
@@ -132,22 +134,33 @@ export default function Insights() {
   const [selected, setSelected] = useState<JournalEntry | null>(null)
   const [archive, setArchive] = useState(false)
   const [older, setOlder] = useState<{ reports: ReportSummary[]; hasOlder: boolean } | null>(null)
+  const [visibleReports, setVisibleReports] = useState(ARCHIVE_STEP)
   const returnFocus = useRef<HTMLElement | null>(null)
   const entries = useQuery({ ...journalQueries.entries(), enabled: pane?.kind === 'report' })
   const loadOlder = useMutation({
-    mutationFn: async (before: string) => {
+    mutationFn: (count: number) => loadDistinctReports(rawReports, hasOlder, count, async before => {
       const page = await insightsApi.olderReports(before)
       if (page.unavailable) throw new Error('unavailable')
       return page
+    }),
+    onSuccess: (result, count) => {
+      setOlder(result)
+      setVisibleReports(count)
     },
-    onSuccess: page => setOlder(prev => ({
-      reports: [...(prev?.reports ?? []), ...page.reports],
-      hasOlder: page.hasOlder,
-    })),
   })
 
   const data = overview.data
-  const rawReports = [...(data?.reports ?? []), ...(older?.reports ?? [])]
+  const recent = data?.reports ?? []
+  // the overview wins where the two overlap, so a report arriving after older ones were loaded leaves no gap
+  const rawReports = [...recent, ...(older?.reports ?? []).filter(r => r.day < (recent[recent.length - 1]?.day ?? ''))]
+  const hasOlder = older ? older.hasOlder : !!data?.hasOlder
+  // the current step isn't filled yet: the archive just opened, or its first load failed
+  const underfilled = hasOlder && distinctReports(rawReports).length <= visibleReports
+
+  const openArchive = (open: boolean) => {
+    setArchive(open)
+    if (open && underfilled && !loadOlder.isPending) loadOlder.mutate(visibleReports)
+  }
 
   const rememberTrigger = () => {
     if (!pane && document.activeElement instanceof HTMLElement) returnFocus.current = document.activeElement
@@ -185,7 +198,8 @@ export default function Insights() {
         pane={pane}
         archive={archive}
         reports={rawReports}
-        hasOlder={older ? older.hasOlder : !!data?.hasOlder}
+        visibleReports={visibleReports}
+        hasOlder={hasOlder}
         loadingOlder={loadOlder.isPending}
         olderError={loadOlder.isError}
         entries={entries.data}
@@ -194,11 +208,8 @@ export default function Insights() {
         onOpen={openReport}
         onPaneIndex={index => setPane(current => (current?.kind === 'report' ? { ...current, index } : current))}
         onClosePane={closePane}
-        onArchive={setArchive}
-        onShowOlder={() => {
-          const before = rawReports[rawReports.length - 1]?.day
-          if (before) loadOlder.mutate(before)
-        }}
+        onArchive={openArchive}
+        onShowOlder={() => loadOlder.mutate(underfilled ? visibleReports : visibleReports + ARCHIVE_STEP)}
         onOpenEntry={openEntry}
       />
       {selected && (

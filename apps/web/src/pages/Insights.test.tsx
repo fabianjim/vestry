@@ -46,6 +46,7 @@ const render = (state: InsightsOverview | undefined, options: Options = {}) => {
         pane={options.pane ?? null}
         archive={options.archive ?? false}
         reports={state?.reports ?? []}
+        visibleReports={10}
         hasOlder={options.hasOlder ?? false}
         loadingOlder={false}
         olderError={false}
@@ -175,7 +176,18 @@ describe('earlier reports', () => {
     expect(html).not.toContain('Saturday, Oct 31, 2026')
     expect(html).toContain('Friday, Oct 30, 2026 Momentum chasing Emotional decisions new Concentration risk new Position sizing new 4 behaviors')
     expect(html).toContain('Friday, Oct 16, 2026 Momentum chasing No exit plan 2 behaviors')
-    expect(html).toContain('Show older reports')
+    expect(html).toContain('Show more')
+  })
+
+  it('lists ten reports and offers more only when there are more', () => {
+    const reports = (count: number) => Array.from({ length: count }, (_, i) =>
+      summary(`2026-10-${30 - i}`, [['price_action', 40 - i]]))
+    const eleven = render(overview({ reports: reports(11) }), { archive: true })
+    expect(eleven.match(/<li/g)).toHaveLength(10)
+    expect(eleven).toContain('Show more')
+    const ten = render(overview({ reports: reports(10) }), { archive: true })
+    expect(ten.match(/<li/g)).toHaveLength(10)
+    expect(ten).not.toContain('Show more')
   })
 })
 

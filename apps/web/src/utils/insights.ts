@@ -236,6 +236,38 @@ export function meaningfulReports(reports: ReportSummary[]): ReportSummary[] {
   return kept.reverse()
 }
 
+const snapshot = (report: ReportSummary) =>
+  shownBehaviors(report.behaviors).map(b => `${behaviorKey(b)}=${decisionsCount(b)}`).sort().join('|')
+
+/**
+ * The archive's reports, newest first: a run of identical ones shows once, on the day it began. Unlike
+ * meaningfulReports, a behavior dropping out counts as a change.
+ */
+export const distinctReports = (reports: ReportSummary[]): ReportSummary[] =>
+  reports.filter((report, i) => i === reports.length - 1 || snapshot(report) !== snapshot(reports[i + 1]))
+
+/** Distinct reports the archive shows at first, and adds each time more are asked for. */
+export const ARCHIVE_STEP = 10
+
+/**
+ * Loads older pages until more than `count` distinct reports are loaded, or none are left. A page can be mostly
+ * duplicates. The oldest distinct report may still collapse into the next page, so one past `count` is needed.
+ */
+export async function loadDistinctReports(
+  loaded: ReportSummary[],
+  hasOlder: boolean,
+  count: number,
+  fetchBefore: (day: string) => Promise<{ reports: ReportSummary[]; hasOlder: boolean }>,
+): Promise<{ reports: ReportSummary[]; hasOlder: boolean }> {
+  let reports = loaded
+  while (hasOlder && reports.length > 0 && distinctReports(reports).length <= count) {
+    const page = await fetchBefore(reports[reports.length - 1].day)
+    reports = [...reports, ...page.reports]
+    hasOlder = page.hasOlder && page.reports.length > 0
+  }
+  return { reports, hasOlder }
+}
+
 export type MorningUpdate = {
   day: string
   firstIndex: number
